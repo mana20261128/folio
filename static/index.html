@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#f3efe6" />
+  <title>Folio — search every page</title>
+  <meta name="description" content="Search a shared shelf of PDFs, typed or scanned, in English or Thai." />
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/static/app.css" />
+</head>
+<body>
+  <div class="drag-veil" aria-hidden="true"><p>Drop PDFs to add them</p></div>
+  <header class="topbar">
+    <a class="brand" href="/" id="brand">
+      <svg class="mark" viewBox="0 0 32 32" aria-hidden="true">
+        <rect x="5" y="7" width="15" height="19" rx="2.5" fill="#efe7d6" stroke="currentColor" stroke-width="1.6"/>
+        <rect x="11" y="4" width="16" height="20" rx="2.5" fill="#fffdf8" stroke="currentColor" stroke-width="1.6"/>
+        <path d="M15 12h8M15 16h6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+      </svg>
+      <span class="brand-name">Folio</span>
+    </a>
+    <button class="library-btn" id="library-btn" type="button" aria-expanded="false" aria-controls="drawer">
+      <span>Library</span>
+      <span class="badge" id="library-count">0</span>
+    </button>
+  </header>
+
+  <main>
+    <section class="stage">
+      <div class="hero-copy" id="hero-copy">
+        <h1>Search every page.</h1>
+        <p class="lede">A shared shelf for PDFs. Typed or scanned, English or ภาษาไทย.</p>
+      </div>
+      <form class="search" id="search-form" role="search">
+        <label class="sr-only" for="q">Search</label>
+        <svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="11" cy="11" r="6.25" fill="none" stroke="currentColor" stroke-width="1.8"/>
+          <path d="M16 16.5L20 20.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+        </svg>
+        <input id="q" name="q" type="search" placeholder="Search pages in English or ภาษาไทย" autocomplete="off" enterkeyhint="search" />
+        <button type="submit" id="search-btn">Search</button>
+      </form>
+      <p class="ready-line" id="ready-line">Nothing on the shelf yet.</p>
+
+      <section class="add-panel" id="add-panel">
+        <div class="drop" id="drop" tabindex="0" role="button" aria-controls="file-input">
+          <p class="drop-title">Drop PDFs here</p>
+          <p class="drop-sub">or <span class="text-link">browse your files</span></p>
+        </div>
+        <form class="link-row" id="link-form">
+          <label class="sr-only" for="link-input">Google Drive or OneDrive link</label>
+          <input id="link-input" type="url" inputmode="url" placeholder="Paste a public Google Drive or OneDrive link" autocomplete="off" />
+          <button type="submit" class="btn btn-line" id="link-btn">Add link</button>
+        </form>
+        <p class="fine" id="fine-print">Everyone who opens this app shares one library. Up to 50 MB per PDF.</p>
+        <p class="form-error" id="form-error" role="alert" hidden></p>
+      </section>
+    </section>
+
+    <div class="wrap">
+      <div id="activity" class="activity" aria-live="polite"></div>
+      <section class="results" id="results" hidden>
+        <div class="results-bar">
+          <p class="results-meta" id="results-meta"></p>
+          <button type="button" class="text-btn" id="results-add">Add documents</button>
+        </div>
+        <div id="result-list"></div>
+        <p class="empty-results" id="empty-results" hidden></p>
+      </section>
+    </div>
+  </main>
+
+  <footer class="foot" id="foot">Scanned pages are read with Tesseract, in Thai and English.</footer>
+
+  <div class="backdrop" id="backdrop" hidden></div>
+  <aside class="drawer" id="drawer" hidden aria-labelledby="drawer-title">
+    <div class="drawer-head">
+      <h2 id="drawer-title">Library</h2>
+      <button type="button" class="icon-btn" id="drawer-close" aria-label="Close library">
+        <span aria-hidden="true">×</span>
+      </button>
+    </div>
+    <div class="drawer-add">
+      <button type="button" class="btn btn-dark" id="drawer-browse">Add PDFs</button>
+      <form class="link-row" id="drawer-link-form">
+        <label class="sr-only" for="drawer-link">Google Drive or OneDrive link</label>
+        <input id="drawer-link" type="url" inputmode="url" placeholder="Drive or OneDrive link" autocomplete="off" />
+        <button type="submit" class="btn btn-line">Add</button>
+      </form>
+    </div>
+    <div class="drawer-body" id="drawer-body"></div>
+    <p class="drawer-foot" id="persist-note">Stored on this server only.</p>
+  </aside>
+
+  <div class="viewer" id="viewer" hidden>
+    <div class="viewer-card" role="dialog" aria-modal="true" aria-labelledby="viewer-name">
+      <header class="viewer-bar">
+        <div class="viewer-copy">
+          <p class="viewer-name" id="viewer-name"></p>
+          <p class="viewer-page" id="viewer-page"></p>
+        </div>
+        <div class="viewer-actions">
+          <a class="btn btn-line" id="viewer-open" target="_blank" rel="noopener">Open PDF</a>
+          <button type="button" class="btn btn-dark" id="viewer-close">Close</button>
+        </div>
+      </header>
+      <iframe id="viewer-frame" title="PDF page"></iframe>
+    </div>
+  </div>
+
+  <input id="file-input" type="file" accept="application/pdf,.pdf" multiple hidden />
+  <script src="/static/app.js"></script>
+</body>
+</html>
