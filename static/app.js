@@ -271,7 +271,7 @@ function applyChrome() {
   $("nav-lang-label").textContent = state.lang === "th" ? "ไทย" : "EN";
   $("viewer-open").textContent = t("viewer.open");
   $("viewer-close").textContent = t("viewer.close");
-  $("viewer-frame").title = t("viewer.frame");
+  $("viewer-pages").setAttribute("aria-label", t("viewer.frame"));
   $("confirm-no").textContent = t("action.cancel");
   $("select-cancel").textContent = t("select.cancel");
   $("lang-switch").setAttribute("aria-label", t("lang.group"));
@@ -666,30 +666,107 @@ async function retryFile(id) {
   await refreshFiles();
 }
 
+let viewerObserver = null;
+let viewerZoom = 1;
+let viewerTotal = 1;
+
+function setViewerLabel(page) {
+  const label = viewerTotal
+    ? t("viewer.pageOf", { page, total: viewerTotal })
+    : t("viewer.page", { page });
+  $("viewer-page").textContent = label;
+}
+
+function armPage(page) {
+  const slot = document.getElementById("viewer-page-" + page);
+  const img = slot?.querySelector("img");
+  if (img && !img.getAttribute("src")) img.src = img.dataset.src;
+}
+
+function watchViewerPages() {
+  if (viewerObserver) viewerObserver.disconnect();
+  const root = $("viewer-pages");
+  viewerObserver = new IntersectionObserver((entries) => {
+    let best = null;
+    for (const entry of entries) {
+      if (entry.isIntersecting) armPage(entry.target.dataset.page);
+      if (entry.isIntersecting && entry.intersectionRatio >= 0.45) best = entry.target.dataset.page;
+    }
+    if (best) setViewerLabel(best);
+  }, { root, rootMargin: "800px 0px", threshold: [0.15, 0.5] });
+  for (const slot of root.children) viewerObserver.observe(slot);
+}
+
 function openViewer(hit) {
   const page = hit.page || 1;
+  viewerTotal = hit.page_count || page;
+  viewerZoom = 1;
   withViewTransition(() => {
     $("viewer").hidden = false;
     $("viewer-name").textContent = hit.filename;
-    $("viewer-page").textContent = hit.method === "filename"
-      ? t("viewer.filenameMatch")
-      : hit.page_count
-        ? t("viewer.pageOf", { page, total: hit.page_count })
-        : t("viewer.page", { page });
-    const href = `/api/files/${hit.file_id}/pdf?page=${page}#page=${page}`;
+    setViewerLabel(page);
+    const href = `/api/files/${hit.file_id}/pdf`;
     $("viewer-open").href = href;
-    const frame = $("viewer-frame");
-    frame.src = "about:blank";
-    frame.src = href;
+    const host = $("viewer-pages");
+    host.style.setProperty("--page-zoom", "1");
+    host.replaceChildren();
+    for (let number = 1; number <= viewerTotal; number += 1) {
+      const slot = document.createElement("figure");
+      slot.className = "viewer-slot";
+      slot.id = "viewer-page-" + number;
+      slot.dataset.page = String(number);
+      const img = document.createElement("img");
+      img.alt = "";
+      img.decoding = "async";
+      img.dataset.src = `/api/files/${hit.file_id}/pages/${number}`;
+      img.addEventListener("load", () => { slot.style.minHeight = "0"; });
+      img.addEventListener("error", () => slot.classList.add("is-error"));
+      slot.append(img);
+      host.append(slot);
+    }
+    watchViewerPages();
+    for (const number of [page - 1, page, page + 1]) {
+      if (number >= 1 && number <= viewerTotal) armPage(number);
+    }
+    const target = document.getElementById("viewer-page-" + page);
+    if (target) target.scrollIntoView({ block: "start" });
     $("viewer-close").focus();
   });
 }
 
 function closeViewer() {
   withViewTransition(() => {
+    if (viewerObserver) viewerObserver.disconnect();
+    viewerObserver = null;
     $("viewer").hidden = true;
-    $("viewer-frame").src = "about:blank";
+    $("viewer-pages").replaceChildren();
+    $("viewer-pages").style.removeProperty("--page-zoom");
+    viewerZoom = 1;
   }, true);
+}
+
+function bindViewerPinch() {
+  const host = $("viewer-pages");
+  let start = 0;
+  let base = 1;
+  const gap = (touches) => {
+    const dx = touches[0].clientX - touches[1].clientX;
+    const dy = touches[0].clientY - touches[1].clientY;
+    return Math.hypot(dx, dy);
+  };
+  host.addEventListener("touchstart", (event) => {
+    if (event.touches.length === 2) {
+      start = gap(event.touches);
+      base = viewerZoom;
+    }
+  }, { passive: true });
+  host.addEventListener("touchmove", (event) => {
+    if (event.touches.length !== 2 || !start) return;
+    event.preventDefault();
+    viewerZoom = Math.min(3, Math.max(1, base * gap(event.touches) / start));
+    host.style.setProperty("--page-zoom", String(viewerZoom));
+  }, { passive: false });
+  host.addEventListener("touchend", () => { start = 0; });
 }
 
 async function refreshFiles() {
@@ -863,6 +940,7 @@ $("confirm-yes").addEventListener("click", confirmDelete);
 $("confirm-no").addEventListener("click", cancelDelete);
 $("confirm-back").addEventListener("click", cancelDelete);
 $("viewer-close").addEventListener("click", closeViewer);
+bindViewerPinch();
 $("results-delete").addEventListener("click", () => {
   const ids = [...new Set((state.results?.results || []).map((hit) => hit.file_id))];
   const names = [...new Set((state.results?.results || []).map((hit) => hit.filename))];
@@ -916,6 +994,17 @@ document.addEventListener("keydown", (event) => {
   }
 });
 window.addEventListener("resize", moveIndicator);
+window.addEventListener("hashchange", () => {
+  const hash = location.hash;
+  if (hash === "#library" || hash === "#select") {
+    state.selecting = hash === "#select";
+    showScreen("library", hash !== "#select");
+  } else if (hash === "#upload") {
+    showScreen("upload");
+  } else {
+    showScreen("search", true);
+  }
+});
 document.addEventListener("visibilitychange", schedulePoll);
 
 document.documentElement.classList.add("booting");

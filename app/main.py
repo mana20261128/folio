@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+import shutil
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -88,6 +89,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         settings.data_dir.mkdir(parents=True, exist_ok=True)
         settings.pdf_dir.mkdir(parents=True, exist_ok=True)
         settings.thumbs_dir.mkdir(parents=True, exist_ok=True)
+        settings.page_cache_dir.mkdir(parents=True, exist_ok=True)
         syncer.restore()
         db.open()
         db.init()
@@ -171,6 +173,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(404, "File not found")
         return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "public, max-age=86400"})
 
+    @app.get("/api/files/{file_id}/pages/{page_num}")
+    def file_page(file_id: str, page_num: int):
+        _check_id(file_id)
+        row = db.get_file(file_id)
+        pdf_path = settings.pdf_dir / f"{file_id}.pdf"
+        total = int(row["page_count"] or 0) if row is not None else 0
+        if row is None or not pdf_path.is_file() or page_num < 1 or (total and page_num > total):
+            raise HTTPException(404, "File not found")
+        dest = settings.page_cache_dir / file_id / f"{page_num}.webp"
+        try:
+            from app.pages import cached_page_image
+
+            cached_page_image(pdf_path, page_num, dest)
+        except Exception as exc:
+            log.warning("page render failed for %s p%s: %s", file_id, page_num, exc)
+            raise HTTPException(404, "File not found") from exc
+        if not dest.is_file():
+            raise HTTPException(404, "File not found")
+        return FileResponse(dest, media_type="image/webp", headers={"Cache-Control": "public, max-age=86400"})
+
     @app.get("/api/files/{file_id}/pdf")
     def file_pdf(file_id: str):
         _check_id(file_id)
@@ -195,6 +217,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         path.unlink(missing_ok=True)
         path.with_suffix(".pdf.part").unlink(missing_ok=True)
         (settings.thumbs_dir / f"{file_id}.jpg").unlink(missing_ok=True)
+        shutil.rmtree(settings.page_cache_dir / file_id, ignore_errors=True)
 
     def remove_ids(file_ids: list[str]) -> dict:
         """Drop files, their pages, and the PDFs. Schedules one sync for the batch."""

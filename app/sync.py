@@ -25,6 +25,8 @@ _IGNORE = [
     ".cache/**",
     "**/.cache/**",
     ".huggingface/**",
+    "pagecache/**",
+    "**/pagecache/**",
 ]
 
 # Remote files under these globs are deleted unless the same path is uploaded again.

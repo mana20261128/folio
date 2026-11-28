@@ -41,6 +41,8 @@ Each library card shows the first page when that page has a picture, color, or d
 
 The rendered first page stays on the card until the text has been read. On startup, Folio fills in covers for text-only files that are already in the library. Those images are stored with the other thumbnails and follow the same dataset sync, including removal when a file is deleted.
 
+Opening a file does not rely on the phone's PDF viewer. Folio renders each page to a cached WebP and scrolls those images, jumping to the page that matched a search. The original file stays one tap away. Page images are cached on disk only and are not uploaded with the library.
+
 ## Limits
 
 These protect a free host. Change them with environment variables if you need to.
