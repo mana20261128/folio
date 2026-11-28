@@ -38,6 +38,8 @@ class JobRunner:
         self._thread: threading.Thread | None = None
         self._cancel_lock = threading.Lock()
         self._cancelled: set[str] = set()
+        self._cover_queue: list[str] = []
+        self._covers_changed = False
 
     @property
     def alive(self) -> bool:
@@ -76,6 +78,26 @@ class JobRunner:
             log.info("resuming %s (%s)", row["filename"], row["status"])
             self.enqueue(row["id"])
 
+    def backfill_covers(self) -> None:
+        """Queue designed covers for text-only files already in the library."""
+        self._cover_queue = [row["id"] for row in self.db.ready_files()]
+        self._covers_changed = False
+
+    def _backfill_one(self) -> None:
+        if not self._cover_queue:
+            return
+        file_id = self._cover_queue.pop(0)
+        try:
+            from app.covers import refresh_stored_cover
+
+            if refresh_stored_cover(self.db, self.settings, file_id):
+                self._covers_changed = True
+        except Exception:
+            log.exception("cover backfill failed for %s", file_id)
+        if not self._cover_queue and self._covers_changed:
+            self._covers_changed = False
+            self.syncer.schedule()
+
     def _path(self, file_id: str) -> Path:
         return self.settings.pdf_dir / f"{file_id}.pdf"
 
@@ -84,6 +106,7 @@ class JobRunner:
             try:
                 file_id = self._queue.get(timeout=0.4)
             except queue.Empty:
+                self._backfill_one()
                 continue
             try:
                 self._run(file_id)

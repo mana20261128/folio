@@ -356,6 +356,11 @@ function moveIndicator() {
   dock.dataset.tab = next;
 }
 
+function thumbSrc(file) {
+  const stamp = file.updated_at || file.id;
+  return `/api/files/${file.id}/thumb?v=${encodeURIComponent(stamp)}`;
+}
+
 function coverNode(file, compact) {
   const card = document.createElement("article");
   card.className = "cover-card";
@@ -367,7 +372,7 @@ function coverNode(file, compact) {
   if (file.thumb) {
     const img = document.createElement("img");
     img.alt = "";
-    img.src = `/api/files/${file.id}/thumb`;
+    img.src = thumbSrc(file);
     img.addEventListener("load", () => cover.classList.add("is-ready"));
     img.addEventListener("error", () => cover.classList.add("is-ready"));
     cover.append(img);
@@ -515,7 +520,7 @@ function resultCard(hit) {
   thumb.className = "result-thumb";
   thumb.alt = "";
   const file = state.files.find((item) => item.id === hit.file_id);
-  if (file?.thumb) thumb.src = `/api/files/${hit.file_id}/thumb`;
+  if (file?.thumb) thumb.src = thumbSrc(file);
   const body = document.createElement("div");
   const title = document.createElement("h3");
   title.textContent = hit.filename;

@@ -231,6 +231,17 @@ def index_pdf(db: Database, settings: Settings, file_id: str, stop=None) -> None
         detail += f" · {ocr_pages} scanned"
     if warnings:
         detail += f" · could not read page {', '.join(str(n) for n in warnings[:6])}"
+    try:
+        from app.covers import store_cover
+
+        store_cover(
+            path,
+            settings.thumbs_dir / f"{file_id}.jpg",
+            row["filename"],
+            [text for _, _, text in pages],
+        )
+    except Exception:
+        log.warning("cover failed for %s", file_id, exc_info=True)
     db.update_file(
         file_id,
         status="ready",

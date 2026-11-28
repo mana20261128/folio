@@ -58,6 +58,7 @@ def public_file(row) -> dict:
         "error": row["error"],
         "source": row["source"],
         "created_at": row["created_at"],
+        "updated_at": row["updated_at"] if "updated_at" in keys else "",
         "sha256": row["sha256"],
         "text_pages": int(row["text_pages"]) if "text_pages" in keys else 0,
         "ocr_pages": int(row["ocr_pages"]) if "ocr_pages" in keys else 0,
@@ -91,6 +92,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         db.open()
         db.init()
         jobs.recover()
+        jobs.backfill_covers()
         jobs.start()
         log.info("Folio ready, data in %s", settings.data_dir)
         yield

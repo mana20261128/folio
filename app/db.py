@@ -241,6 +241,22 @@ class Database:
                     )
         return True
 
+    def ready_files(self) -> list[sqlite3.Row]:
+        with self.connect() as conn:
+            return list(
+                conn.execute(
+                    "SELECT * FROM files WHERE status = 'ready' ORDER BY created_at"
+                )
+            )
+
+    def page_texts(self, file_id: str) -> list[str]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT text FROM pages WHERE file_id = ? ORDER BY page_num",
+                (file_id,),
+            ).fetchall()
+        return [row["text"] for row in rows]
+
     def page_summaries(self, file_id: str) -> list[sqlite3.Row]:
         with self.connect() as conn:
             return list(

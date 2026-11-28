@@ -19,6 +19,7 @@ Everyone who opens the app uses the same library. There are no accounts.
 - **API:** Python, FastAPI, Uvicorn
 - **Index:** SQLite FTS5 with the trigram tokenizer, so search is ready as soon as a file finishes indexing
 - **PDFs:** pypdf for the text layer, pypdfium2 to render scanned pages, Tesseract (`tha+eng`) for OCR
+- **Covers:** Pillow draws a cover for a text-only first page. A page with pictures or color keeps a render of that page
 - **UI:** one static page, no build step
 - **Jobs:** a single background worker, so OCR does not block the page
 - **Optional persistence:** Hugging Face dataset repo via `huggingface_hub`
@@ -33,6 +34,12 @@ Each page is stored in an FTS5 table tokenized as overlapping 3-character sequen
 - Queries shorter than 3 characters cannot use the trigram index. Those fall back to a direct scan, which is fine at the size of this library.
 
 Pages with a real text layer are indexed from that layer. A page with almost no letters is rendered and passed to Tesseract with Thai and English together. The library shows which pages were scanned.
+
+## Covers
+
+Each library card shows the first page when that page has a picture, color, or drawn artwork. A plain text page — including a scan that is only black type on white — gets a generated cover instead: a soft gradient, a small motif picked from the subject, the title, and a few keywords. The same file always produces the same cover, and nothing is downloaded to make it. Pillow draws it with Inter and Noto Sans Thai, and Thai vowels are shaped with HarfBuzz.
+
+The rendered first page stays on the card until the text has been read. On startup, Folio fills in covers for text-only files that are already in the library. Those images are stored with the other thumbnails and follow the same dataset sync, including removal when a file is deleted.
 
 ## Limits
 
@@ -66,7 +73,7 @@ uvicorn app.main:create_app --factory --host 0.0.0.0 --port 7860
 
 Open http://127.0.0.1:7860. The library is stored in `./data` (override with `DATA_DIR`).
 
-`fonts-noto-core` is only needed to generate the test PDFs. The running app does not use it.
+`fonts-noto-core` is only needed to generate the test PDFs. Generated covers use the OFL fonts shipped in `app/fonts` (Inter and Noto Sans Thai).
 
 ### Docker
 
