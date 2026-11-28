@@ -49,6 +49,10 @@ class Settings:
         return self.data_dir / "pdfs"
 
     @property
+    def thumbs_dir(self) -> Path:
+        return self.data_dir / "thumbs"
+
+    @property
     def db_path(self) -> Path:
         return self.data_dir / "library.db"
 

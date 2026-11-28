@@ -62,6 +62,7 @@ def public_file(row) -> dict:
         "text_pages": int(row["text_pages"]) if "text_pages" in keys else 0,
         "ocr_pages": int(row["ocr_pages"]) if "ocr_pages" in keys else 0,
         "duplicate": False,
+        "languages": row["languages"] if "languages" in keys and row["languages"] else "",
     }
 
 
@@ -85,6 +86,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(app: FastAPI):
         settings.data_dir.mkdir(parents=True, exist_ok=True)
         settings.pdf_dir.mkdir(parents=True, exist_ok=True)
+        settings.thumbs_dir.mkdir(parents=True, exist_ok=True)
         syncer.restore()
         db.open()
         db.init()
@@ -136,7 +138,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/files")
     def list_files():
         rows = db.list_files()
-        return {"files": [public_file(row) for row in rows], "summary": summarize(rows)}
+        return {"files": [present(row) for row in rows], "summary": summarize(rows)}
 
     @app.get("/api/files/{file_id}")
     def file_detail(file_id: str):
@@ -145,7 +147,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if row is None:
             raise HTTPException(404, "File not found")
         pages = db.page_summaries(file_id)
-        payload = public_file(row)
+        payload = present(row)
         payload["pages"] = [
             {
                 "page": item["page_num"],
@@ -158,6 +160,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         payload["text_pages"] = sum(1 for item in pages if item["method"] == "text")
         payload["ocr_pages"] = sum(1 for item in pages if item["method"] == "ocr")
         return payload
+
+    @app.get("/api/files/{file_id}/thumb")
+    def file_thumb(file_id: str):
+        _check_id(file_id)
+        path = settings.thumbs_dir / f"{file_id}.jpg"
+        if not path.is_file():
+            raise HTTPException(404, "File not found")
+        return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "public, max-age=86400"})
 
     @app.get("/api/files/{file_id}/pdf")
     def file_pdf(file_id: str):
@@ -173,10 +183,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             content_disposition_type="inline",
         )
 
+    def present(row) -> dict:
+        data = public_file(row)
+        data["thumb"] = (settings.thumbs_dir / f"{row['id']}.jpg").is_file()
+        return data
+
     def unlink_stored_pdf(file_id: str) -> None:
         path = settings.pdf_dir / f"{file_id}.pdf"
         path.unlink(missing_ok=True)
         path.with_suffix(".pdf.part").unlink(missing_ok=True)
+        (settings.thumbs_dir / f"{file_id}.jpg").unlink(missing_ok=True)
 
     def remove_ids(file_ids: list[str]) -> dict:
         """Drop files, their pages, and the PDFs. Schedules one sync for the batch."""
@@ -241,7 +257,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(400, "The PDF is gone. Add it again.")
         db.update_file(file_id, status=status, progress=2, detail=detail, error=None)
         jobs.enqueue(file_id)
-        return public_file(db.get_file(file_id))
+        return present(db.get_file(file_id))
 
     @app.delete("/api/files/{file_id}")
     def remove_file(file_id: str):
@@ -291,7 +307,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             existing = db.find_by_hash(digest)
             if existing is not None:
                 path.unlink(missing_ok=True)
-                payload = public_file(existing)
+                payload = present(existing)
                 payload["duplicate"] = True
                 return payload
             if db.total_bytes() + size > settings.max_total_bytes:
@@ -311,7 +327,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise
         jobs.enqueue(file_id)
         saved = db.get_file(file_id)
-        return public_file(saved)
+        return present(saved)
 
     @app.post("/api/upload")
     async def upload(files: list[UploadFile] = File(...)):
@@ -349,7 +365,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             source_url=share.original_url,
         )
         jobs.enqueue(file_id)
-        return {"added": [public_file(db.get_file(file_id))], "errors": []}
+        return {"added": [present(db.get_file(file_id))], "errors": []}
 
     @app.get("/")
     def index():

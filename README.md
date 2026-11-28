@@ -123,7 +123,7 @@ Free Spaces have an ephemeral disk. To keep the PDFs and the SQLite index:
    - Value: `YOUR_NAME/folio-library` (the dataset id, not a URL)
 5. Restart the Space (the **Factory reboot** / restart control on the Space page, or push an empty commit). Changing a secret restarts it as well.
 
-On startup Folio downloads that dataset into `/data`. After each upload or delete it waits a few seconds, checkpoints SQLite, and uploads `library.db` plus the `pdfs/` folder back to the dataset. If the token or the repo is missing, this is skipped and the app still runs.
+On startup Folio downloads that dataset into `/data`, then drops any PDF or thumbnail the index does not mention so a deleted file cannot reappear. After each upload or delete it waits a few seconds, vacuums SQLite so the database shrinks, and uploads the shelf. The same commit deletes dataset files under `pdfs/` and `thumbs/` that are no longer on disk. If the token or the repo is missing, this is skipped and the app still runs.
 
 Do not put the token in the Dockerfile or the README. Spaces secrets are the only place it should live.
 

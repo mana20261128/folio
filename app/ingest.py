@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import re
 import subprocess
 from pathlib import Path
 
@@ -76,6 +77,30 @@ def _render_page(document: pdfium.PdfDocument, index: int, scale: float) -> Imag
         _close(page)
 
 
+def detect_languages(text: str) -> str:
+    thai = len(re.findall(r"[\u0E00-\u0E7F]", text or ""))
+    latin = len(re.findall(r"[A-Za-z]", text or ""))
+    if thai >= 8 and latin >= 8:
+        return "both"
+    if thai >= 8:
+        return "th"
+    if latin >= 8:
+        return "en"
+    return ""
+
+
+def write_thumbnail(pdf_path: Path, dest: Path) -> None:
+    """Small JPEG of page 1. Kept modest so a 512 MB host is not pressured."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    document = pdfium.PdfDocument(str(pdf_path))
+    try:
+        image = _render_page(document, 0, scale=1.0).convert("RGB")
+        image.thumbnail((420, 640), Image.Resampling.LANCZOS)
+        image.save(dest, "JPEG", quality=70, optimize=True)
+    finally:
+        _close(document)
+
+
 def ocr_image(image: Image.Image) -> str:
     gray = ImageOps.autocontrast(image.convert("L"))
     config_block = "--oem 1 --psm 3"
@@ -111,6 +136,12 @@ def index_pdf(db: Database, settings: Settings, file_id: str, stop=None) -> None
     path = settings.pdf_dir / f"{file_id}.pdf"
     if not path.exists() or not is_pdf(path):
         raise ValueError("That file is not a PDF")
+
+    if not halted():
+        try:
+            write_thumbnail(path, settings.thumbs_dir / f"{file_id}.jpg")
+        except Exception:
+            log.warning("thumbnail failed for %s", file_id, exc_info=True)
 
     digest = hash_file(path)
     existing = db.find_by_hash(digest, exclude_id=file_id)
@@ -207,5 +238,6 @@ def index_pdf(db: Database, settings: Settings, file_id: str, stop=None) -> None
         detail=detail,
         error=None,
         page_count=count,
+        languages=detect_languages(" ".join(text for _, _, text in pages)),
     )
     log.info("indexed %s (%s)", row["filename"], detail)

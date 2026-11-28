@@ -2,146 +2,143 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="theme-color" content="#f3efe6" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#f9f9f9" />
+  <script src="/static/boot.js"></script>
   <title>Folio — search every page</title>
   <meta name="description" content="Search a shared shelf of PDFs, typed or scanned, in English or Thai." />
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml" />
   <link rel="stylesheet" href="/static/app.css" />
 </head>
 <body>
-  <div class="drag-veil" aria-hidden="true"><p id="drag-label">Drop PDFs to add them</p></div>
+  <div class="glow" aria-hidden="true"></div>
   <header class="topbar">
-    <a class="brand" href="/" id="brand">
-      <svg class="mark" viewBox="0 0 32 32" aria-hidden="true">
-        <rect x="5" y="7" width="15" height="19" rx="2.5" fill="#efe7d6" stroke="currentColor" stroke-width="1.6"/>
-        <rect x="11" y="4" width="16" height="20" rx="2.5" fill="#fffdf8" stroke="currentColor" stroke-width="1.6"/>
-        <path d="M15 12h8M15 16h6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
-      </svg>
-      <span class="brand-name">Folio</span>
-    </a>
-    <div class="top-actions">
-      <div class="lang-switch" id="lang-switch" role="group" aria-label="Language">
-        <button type="button" id="lang-en" data-lang="en" aria-pressed="true">EN</button>
-        <button type="button" id="lang-th" data-lang="th" aria-pressed="false">ไทย</button>
-      </div>
-      <button class="library-btn" id="library-btn" type="button" aria-expanded="false" aria-controls="drawer">
-        <span id="library-label">Library</span>
-        <span class="badge" id="library-count">0</span>
-      </button>
+    <div class="lang-switch" id="lang-switch" role="group" aria-label="Language">
+      <button type="button" id="lang-en" data-lang="en" aria-pressed="true">EN</button>
+      <button type="button" id="lang-th" data-lang="th" aria-pressed="false">ไทย</button>
     </div>
   </header>
 
-  <main>
-    <section class="stage">
-      <div class="hero-copy" id="hero-copy">
-        <h1 id="hero-title">Search every page.</h1>
-        <p class="lede" id="lede">A shared shelf for PDFs. Typed or scanned, English or Thai.</p>
+  <main class="shell">
+    <section id="screen-search" class="screen is-on">
+      <h1 id="hero-title" class="page-title">Search every page.</h1>
+      <p id="lede" class="subtitle">A shared shelf for PDFs. Typed or scanned, English or Thai.</p>
+      <div class="search-row">
+        <form class="search-pill" id="search-form" role="search">
+          <label class="sr-only" for="q" id="search-label">Search</label>
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.25" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M16 16.5 20 20.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+          <input id="q" name="q" type="search" placeholder="Search pages in English or Thai" autocomplete="off" enterkeyhint="search" />
+        </form>
+        <button type="button" class="filter-pill" id="filter-btn" aria-haspopup="dialog" aria-expanded="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M7 12h10M10 17h4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+          <span class="sr-only" id="filter-label">Filter</span>
+          <span class="filter-dot" id="filter-dot" hidden></span>
+        </button>
       </div>
-      <form class="search" id="search-form" role="search">
-        <label class="sr-only" for="q" id="search-label">Search</label>
-        <svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true">
-          <circle cx="11" cy="11" r="6.25" fill="none" stroke="currentColor" stroke-width="1.8"/>
-          <path d="M16 16.5L20 20.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
-        </svg>
-        <input id="q" name="q" type="search" placeholder="Search pages in English or ภาษาไทย" autocomplete="off" enterkeyhint="search" />
-        <button type="submit" id="search-btn">Search</button>
-      </form>
-      <p class="ready-line" id="ready-line">Nothing on the shelf yet.</p>
-
-      <section class="add-panel" id="add-panel">
-        <div class="drop" id="drop" tabindex="0" role="button" aria-controls="file-input">
+      <p class="section-label" id="ready-line">Nothing on the shelf yet.</p>
+      <p class="index-note" id="index-note" hidden></p>
+      <section id="results" hidden>
+        <div class="section-row">
+          <p class="section-label" id="results-meta"></p>
+          <button type="button" class="text-btn danger-text" id="results-delete" hidden>Delete these files</button>
+        </div>
+        <div id="result-list" class="result-list"></div>
+        <p class="empty-copy" id="empty-results" hidden></p>
+      </section>
+      <section class="panel" id="upload-card">
+        <div class="drop" id="drop" tabindex="0" role="button">
           <p class="drop-title" id="drop-title">Drop PDFs here</p>
           <p class="drop-sub"><span id="drop-or">or</span> <span class="text-link" id="browse-label">browse your files</span></p>
         </div>
-        <form class="link-row" id="link-form">
+        <form class="link-pill" id="link-form">
           <label class="sr-only" for="link-input" id="link-label">Google Drive or OneDrive link</label>
           <input id="link-input" type="url" inputmode="url" placeholder="Paste a public Google Drive or OneDrive link" autocomplete="off" />
-          <button type="submit" class="btn btn-line" id="link-btn">Add link</button>
+          <button type="submit" class="mini" id="link-btn">Add link</button>
         </form>
         <p class="fine" id="fine-print">Everyone who opens this app shares one library. Up to 50 MB per PDF.</p>
         <p class="form-error" id="form-error" role="alert" hidden></p>
       </section>
+      <div id="activity" class="activity" aria-live="polite"></div>
+      <p class="foot" id="foot">Scanned pages are read with Tesseract, in Thai and English.</p>
     </section>
 
-    <div class="wrap">
-      <div id="activity" class="activity" aria-live="polite"></div>
-      <section class="results" id="results" hidden>
-        <div class="results-bar">
-          <p class="results-meta" id="results-meta"></p>
-          <div class="results-actions">
-            <button type="button" class="text-btn" id="results-delete" hidden>Delete these files</button>
-            <button type="button" class="text-btn" id="results-add">Add documents</button>
-          </div>
-        </div>
-        <p class="index-note" id="index-note" hidden></p>
-        <div id="result-list"></div>
-        <p class="empty-results" id="empty-results" hidden></p>
-      </section>
-    </div>
+    <section id="screen-library" class="screen">
+      <h1 id="library-title" class="page-title">Library</h1>
+      <p class="section-label" id="recent-label">Recently added</p>
+      <div id="carousel" class="carousel" tabindex="0"></div>
+      <div class="section-row">
+        <p class="section-label" id="showing-label">Showing all</p>
+        <button type="button" class="text-btn" id="select-toggle">Select</button>
+      </div>
+      <div id="library-grid" class="cover-grid"></div>
+      <p class="empty-copy" id="library-empty" hidden></p>
+    </section>
   </main>
 
-  <footer class="foot" id="foot">Scanned pages are read with Tesseract, in Thai and English.</footer>
-
-  <div class="backdrop" id="backdrop" hidden></div>
-  <aside class="drawer" id="drawer" hidden aria-labelledby="drawer-title">
-    <div class="drawer-head">
-      <h2 id="drawer-title">Library</h2>
-      <button type="button" class="icon-btn" id="drawer-close" aria-label="Close library">
-        <span aria-hidden="true">×</span>
-      </button>
-    </div>
-    <div class="drawer-add">
-      <button type="button" class="btn btn-dark" id="drawer-browse">Add PDFs</button>
-      <form class="link-row" id="drawer-link-form">
-        <label class="sr-only" for="drawer-link">Google Drive or OneDrive link</label>
-        <input id="drawer-link" type="url" inputmode="url" placeholder="Drive or OneDrive link" autocomplete="off" />
-        <button type="submit" class="btn btn-line" id="drawer-link-btn">Add</button>
-      </form>
-    </div>
-    <div class="drawer-tools" id="drawer-tools" hidden>
-      <label class="sr-only" for="file-filter">Filter files by name</label>
-      <input id="file-filter" type="search" placeholder="Filter by name" autocomplete="off" />
-      <div class="select-row">
-        <label class="check-label" for="select-all">
-          <input id="select-all" type="checkbox" />
-          <span id="select-all-label">Select all</span>
-        </label>
-        <button type="button" class="text-btn" id="clear-selection">Clear</button>
-        <button type="button" class="text-btn danger-text" id="delete-matching" hidden>Delete all matching</button>
-      </div>
-    </div>
-    <div class="drawer-body" id="drawer-body"></div>
-    <div class="bulk-bar" id="bulk-bar" hidden>
-      <p id="bulk-label">None selected</p>
+  <div class="select-bar" id="select-bar" hidden>
+    <p id="bulk-label">2 files selected</p>
+    <div class="select-actions">
       <button type="button" class="btn btn-danger" id="bulk-delete">Delete</button>
+      <button type="button" class="btn btn-line" id="select-cancel">Cancel</button>
     </div>
-    <div class="confirm-panel" id="confirm-panel" hidden role="dialog" aria-labelledby="confirm-text">
-      <p id="confirm-text"></p>
-      <div class="confirm-actions">
-        <button type="button" class="btn btn-danger" id="confirm-yes">Delete</button>
-        <button type="button" class="btn btn-line" id="confirm-no">Cancel</button>
-      </div>
+  </div>
+
+  <nav class="dock" id="dock" aria-label="Primary">
+    <span class="dock-indicator" id="dock-indicator" aria-hidden="true"><span class="dock-indicator-fill"></span></span>
+    <button type="button" data-screen="search" class="is-active" id="nav-search">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.25" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M16 16.5 20 20.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+      <span id="nav-search-label">Search</span>
+    </button>
+    <button type="button" data-screen="library" id="nav-library">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
+      <span id="nav-library-label">Library</span>
+    </button>
+    <button type="button" data-screen="upload" id="nav-upload">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V6M8 9.5 12 6l4 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M5 18.5h14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+      <span id="nav-upload-label">Upload</span>
+    </button>
+    <button type="button" id="nav-lang">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M4 12h16M12 4c2.2 2.4 3.3 5.2 3.3 8S14.2 17.6 12 20c-2.2-2.4-3.3-5.2-3.3-8S9.8 6.4 12 4z" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
+      <span id="nav-lang-label">EN</span>
+    </button>
+  </nav>
+
+  <div class="sheet-back" id="filter-back" hidden></div>
+  <div class="sheet" id="filter-sheet" role="dialog" aria-modal="true" aria-labelledby="filter-title" hidden>
+    <h2 id="filter-title">Filter</h2>
+    <p class="sheet-kicker" id="filter-status-label">Status</p>
+    <div class="chips" id="filter-status"></div>
+    <p class="sheet-kicker" id="filter-language-label">Language</p>
+    <div class="chips" id="filter-language"></div>
+    <p class="sheet-kicker" id="filter-source-label">File</p>
+    <div class="chips" id="filter-source"></div>
+    <button type="button" class="btn btn-dark" id="filter-done">Done</button>
+  </div>
+
+  <div class="sheet-back" id="confirm-back" hidden></div>
+  <div class="sheet" id="confirm-panel" role="dialog" aria-modal="true" aria-labelledby="confirm-text" hidden>
+    <p id="confirm-text"></p>
+    <div class="confirm-actions">
+      <button type="button" class="btn btn-danger" id="confirm-yes">Delete</button>
+      <button type="button" class="btn btn-line" id="confirm-no">Cancel</button>
     </div>
-    <p class="drawer-foot" id="persist-note">Stored on this server only.</p>
-  </aside>
+  </div>
 
   <div class="viewer" id="viewer" hidden>
     <div class="viewer-card" role="dialog" aria-modal="true" aria-labelledby="viewer-name">
       <header class="viewer-bar">
-        <div class="viewer-copy">
+        <button type="button" class="text-btn" id="viewer-close">Close</button>
+        <div>
           <p class="viewer-name" id="viewer-name"></p>
           <p class="viewer-page" id="viewer-page"></p>
         </div>
-        <div class="viewer-actions">
-          <a class="btn btn-line" id="viewer-open" target="_blank" rel="noopener">Open PDF</a>
-          <button type="button" class="btn btn-dark" id="viewer-close">Close</button>
-        </div>
+        <a class="text-btn" id="viewer-open" target="_blank" rel="noopener">Open PDF</a>
       </header>
       <iframe id="viewer-frame" title="PDF page"></iframe>
     </div>
   </div>
 
+  <div class="drag-veil" aria-hidden="true"><p id="drag-label">Drop PDFs to add them</p></div>
   <input id="file-input" type="file" accept="application/pdf,.pdf" multiple hidden />
   <script src="/static/app.js"></script>
 </body>

@@ -57,6 +57,7 @@ FILE_COLUMNS = {
     "error",
     "source",
     "source_url",
+    "languages",
 }
 
 
@@ -87,6 +88,9 @@ class Database:
     def init(self) -> None:
         with self.connect() as conn:
             conn.executescript(SCHEMA)
+            columns = {row[1] for row in conn.execute("PRAGMA table_info(files)")}
+            if "languages" not in columns:
+                conn.execute("ALTER TABLE files ADD COLUMN languages TEXT")
 
     def checkpoint(self) -> None:
         with self._lock:
@@ -94,6 +98,25 @@ class Database:
                 return
             self._conn.commit()
             self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+
+    def vacuum(self) -> None:
+        """Shrink the file after deletes. VACUUM cannot run inside a transaction."""
+        with self._lock:
+            if self._conn is None:
+                return
+            self._conn.commit()
+            self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            try:
+                self._conn.execute("INSERT INTO pages_fts(pages_fts) VALUES('optimize')")
+                self._conn.commit()
+            except sqlite3.OperationalError:
+                self._conn.rollback()
+            previous = self._conn.isolation_level
+            self._conn.isolation_level = None
+            try:
+                self._conn.execute("VACUUM")
+            finally:
+                self._conn.isolation_level = previous
 
     @contextmanager
     def connect(self) -> Iterator[sqlite3.Connection]:

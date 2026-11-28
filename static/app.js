@@ -4,15 +4,15 @@ const state = {
   results: null,
   query: "",
   error: "",
-  dismissed: new Set(),
+  lang: "en",
+  screen: "search",
+  selecting: false,
   selected: new Set(),
-  filter: "",
+  filters: { status: "all", language: "all", source: "all" },
   confirm: null,
-  viewer: null,
   limits: null,
   persistence: "disabled",
   ocrReady: true,
-  lang: "en",
   timer: null,
   searchSeq: 0,
 };
@@ -27,27 +27,42 @@ function t(key, vars) {
   if (text == null) text = (STRINGS.en || {})[key];
   if (text == null) text = key;
   if (vars) {
-    for (const [name, value] of Object.entries(vars)) {
-      text = text.replaceAll("{" + name + "}", String(value));
-    }
+    for (const [name, value] of Object.entries(vars)) text = text.replaceAll("{" + name + "}", String(value));
   }
   return text;
 }
 
 function detectLanguage() {
+  const params = new URLSearchParams(location.search);
+  const fromUrl = params.get("lang");
+  if (fromUrl === "en" || fromUrl === "th") return fromUrl;
   try {
     const saved = localStorage.getItem("folio.lang");
     if (saved === "en" || saved === "th") return saved;
-  } catch {
-    /* private mode */
-  }
-  const list = navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language || ""];
+  } catch { /* private mode */ }
+  const list = navigator.languages?.length ? navigator.languages : [navigator.language || ""];
   for (const raw of list) {
     const code = String(raw || "").toLowerCase();
     if (code.startsWith("th")) return "th";
     if (code.startsWith("en")) return "en";
   }
   return "en";
+}
+
+function reducedMotion() {
+  return document.documentElement.classList.contains("no-motion")
+    || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+function withViewTransition(fn, back) {
+  document.documentElement.classList.toggle("is-back", Boolean(back));
+  if (reducedMotion() || typeof document.startViewTransition !== "function") {
+    fn();
+    return;
+  }
+  document.documentElement.classList.add("vt");
+  const transition = document.startViewTransition(() => fn());
+  transition.finished.finally(() => document.documentElement.classList.remove("vt"));
 }
 
 function statusLabel(file) {
@@ -137,8 +152,7 @@ function localize(message) {
     "That link is a folder. Add it again so the PDFs inside can be listed.": "error.folderAgain",
     "Search failed.": "error.searchFailed",
   };
-  if (exact[message]) return t(exact[message]);
-  return message;
+  return exact[message] ? t(exact[message]) : message;
 }
 
 function localizeDetail(detail) {
@@ -180,60 +194,6 @@ function errorText() {
   return lines.join(" ");
 }
 
-function applyChrome() {
-  document.title = t("meta.title");
-  const description = document.querySelector('meta[name="description"]');
-  if (description) description.setAttribute("content", t("meta.description"));
-  document.documentElement.lang = state.lang === "th" ? "th" : "en";
-  $("hero-title").textContent = t("hero.title");
-  $("lede").textContent = t("hero.lede");
-  $("search-label").textContent = t("search.label");
-  $("q").placeholder = t("search.placeholder");
-  if ($("search-btn").textContent !== t("search.searching")) $("search-btn").textContent = t("search.button");
-  $("drop-title").textContent = t("drop.title");
-  $("drop-or").textContent = t("drop.or");
-  $("browse-label").textContent = t("drop.browse");
-  $("drag-label").textContent = t("drag.drop");
-  $("link-label").textContent = t("link.label");
-  $("link-input").placeholder = t("link.placeholder");
-  $("link-btn").textContent = t("link.add");
-  $("drawer-link").placeholder = t("link.placeholderShort");
-  $("drawer-link-btn").textContent = t("link.addShort");
-  const mb = state.limits ? Math.round((state.limits.max_upload_bytes || 0) / (1024 * 1024)) : 0;
-  const pages = state.limits ? state.limits.max_pages : 0;
-  $("fine-print").textContent = mb && pages ? t("fine", { mb, pages }) : t("fineDefault");
-  $("foot").textContent = t("foot");
-  $("library-label").textContent = t("nav.library");
-  $("drawer-title").textContent = t("library.title");
-  $("drawer-close").setAttribute("aria-label", t("nav.closeLibrary"));
-  $("drawer-browse").textContent = t("library.add");
-  $("file-filter").placeholder = t("filter.placeholder");
-  $("file-filter").previousElementSibling.textContent = t("filter.label");
-  $("clear-selection").textContent = t("select.clear");
-  $("results-add").textContent = t("action.addDocuments");
-  $("viewer-open").textContent = t("viewer.open");
-  $("viewer-close").textContent = t("viewer.close");
-  $("viewer-frame").title = t("viewer.frame");
-  $("confirm-no").textContent = t("action.cancel");
-  $("lang-switch").setAttribute("aria-label", t("lang.group"));
-  $("persist-note").textContent = state.persistence === "enabled" ? t("persist.on") : t("persist.off");
-  $("lang-en").classList.toggle("is-active", state.lang === "en");
-  $("lang-th").classList.toggle("is-active", state.lang === "th");
-  $("lang-en").setAttribute("aria-pressed", String(state.lang === "en"));
-  $("lang-th").setAttribute("aria-pressed", String(state.lang === "th"));
-}
-
-function setLanguage(lang) {
-  state.lang = lang === "th" ? "th" : "en";
-  try {
-    localStorage.setItem("folio.lang", state.lang);
-  } catch {
-    /* ignore */
-  }
-  applyChrome();
-  render();
-}
-
 function formatBytes(bytes) {
   const n = Number(bytes) || 0;
   if (n < 1024) return n + " B";
@@ -243,8 +203,8 @@ function formatBytes(bytes) {
 
 function sourceLabel(source) {
   if (!source) return "";
-  if (source.startsWith("gdrive")) return t("source.drive");
-  if (source.startsWith("onedrive")) return t("source.onedrive");
+  if (String(source).startsWith("gdrive")) return t("source.drive");
+  if (String(source).startsWith("onedrive")) return t("source.onedrive");
   return t("source.upload");
 }
 
@@ -257,144 +217,287 @@ function ago(iso) {
   return t("time.day", { count: Math.round(seconds / 86400) });
 }
 
-async function loadHealth() {
-  try {
-    const res = await fetch("/api/health");
-    if (!res.ok) return;
-    const data = await res.json();
-    state.limits = data.limits;
-    state.persistence = data.persistence;
-    state.ocrReady = data.ocr_ready !== false;
-    if (!state.ocrReady) state.error = { key: "error.ocrUnavailable" };
-    applyChrome();
-  } catch {
-    /* the page still works if health is briefly unreachable */
-  }
+function matchesFilters(file) {
+  const { status, language, source } = state.filters;
+  if (status === "ready" && file.status !== "ready") return false;
+  if (status === "indexing" && !BUSY.has(file.status)) return false;
+  if (status === "failed" && file.status !== "error") return false;
+  if (language === "en" && !["en", "both"].includes(file.languages)) return false;
+  if (language === "th" && !["th", "both"].includes(file.languages)) return false;
+  if (language === "both" && file.languages !== "both") return false;
+  if (source === "upload" && file.source && file.source !== "upload") return false;
+  if (source === "gdrive" && !String(file.source || "").startsWith("gdrive")) return false;
+  if (source === "onedrive" && !String(file.source || "").startsWith("onedrive")) return false;
+  return true;
 }
 
-async function refreshFiles() {
-  try {
-    const res = await fetch("/api/files");
-    if (res.ok) {
-      const data = await res.json();
-      state.files = data.files || [];
+function filtersActive() {
+  return Object.values(state.filters).some((value) => value !== "all");
+}
+
+function applyChrome() {
+  document.title = t("meta.title");
+  document.querySelector('meta[name="description"]')?.setAttribute("content", t("meta.description"));
+  document.documentElement.lang = state.lang === "th" ? "th" : "en";
+  $("hero-title").textContent = t("hero.title");
+  $("lede").textContent = t("hero.lede");
+  $("search-label").textContent = t("search.label");
+  $("q").placeholder = t("search.placeholder");
+  $("drop-title").textContent = t("drop.title");
+  $("drop-or").textContent = t("drop.or");
+  $("browse-label").textContent = t("drop.browse");
+  $("drag-label").textContent = t("drag.drop");
+  $("link-label").textContent = t("link.label");
+  $("link-input").placeholder = t("link.placeholder");
+  $("link-btn").textContent = t("link.add");
+  const mb = state.limits ? Math.round((state.limits.max_upload_bytes || 0) / (1024 * 1024)) : 0;
+  const pages = state.limits?.max_pages || 0;
+  $("fine-print").textContent = mb && pages ? t("fine", { mb, pages }) : t("fineDefault");
+  $("foot").textContent = t("foot");
+  $("library-title").textContent = t("library.title");
+  $("recent-label").textContent = t("section.recent");
+  $("showing-label").textContent = filtersActive() ? t("section.filtered") : t("section.showingAll");
+  $("select-toggle").textContent = state.selecting ? t("filter.done") : t("select.mode");
+  $("filter-label").textContent = t("filter.title");
+  $("filter-title").textContent = t("filter.title");
+  $("filter-status-label").textContent = t("filter.status");
+  $("filter-language-label").textContent = t("filter.language");
+  $("filter-source-label").textContent = t("filter.source");
+  $("filter-done").textContent = t("filter.done");
+  $("filter-dot").hidden = !filtersActive();
+  $("nav-search-label").textContent = t("nav.search");
+  $("nav-library-label").textContent = t("nav.library");
+  $("nav-upload-label").textContent = t("nav.upload");
+  $("nav-lang-label").textContent = state.lang === "th" ? "ไทย" : "EN";
+  $("viewer-open").textContent = t("viewer.open");
+  $("viewer-close").textContent = t("viewer.close");
+  $("viewer-frame").title = t("viewer.frame");
+  $("confirm-no").textContent = t("action.cancel");
+  $("select-cancel").textContent = t("select.cancel");
+  $("lang-switch").setAttribute("aria-label", t("lang.group"));
+  $("lang-en").classList.toggle("is-active", state.lang === "en");
+  $("lang-th").classList.toggle("is-active", state.lang === "th");
+  $("lang-en").setAttribute("aria-pressed", String(state.lang === "en"));
+  $("lang-th").setAttribute("aria-pressed", String(state.lang === "th"));
+  renderChips();
+}
+
+function renderChips() {
+  fillChips("filter-status", [
+    ["all", t("filter.all")],
+    ["ready", t("filter.ready")],
+    ["indexing", t("filter.indexing")],
+    ["failed", t("filter.failed")],
+  ], "status");
+  fillChips("filter-language", [
+    ["all", t("filter.all")],
+    ["en", t("filter.english")],
+    ["th", t("filter.thai")],
+    ["both", t("filter.both")],
+  ], "language");
+  fillChips("filter-source", [
+    ["all", t("filter.all")],
+    ["upload", t("source.upload")],
+    ["gdrive", t("source.drive")],
+    ["onedrive", t("source.onedrive")],
+  ], "source");
+}
+
+function fillChips(id, options, key) {
+  const host = $(id);
+  host.replaceChildren();
+  for (const [value, label] of options) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = label;
+    button.classList.toggle("is-on", state.filters[key] === value);
+    button.addEventListener("click", () => {
+      state.filters[key] = value;
       render();
-    }
-  } catch {
-    /* keep the last list */
-  } finally {
-    schedulePoll();
+    });
+    host.append(button);
   }
 }
 
-function schedulePoll() {
-  clearTimeout(state.timer);
-  const busy = state.files.some((file) => BUSY.has(file.status)) || state.optimistic.length > 0;
-  const delay = document.hidden ? 12000 : busy ? 800 : 4000;
-  state.timer = setTimeout(refreshFiles, delay);
-}
-
-function render() {
-  const searching = state.results !== null;
-  document.body.classList.toggle("is-results", searching);
+function setLanguage(lang) {
+  state.lang = lang === "th" ? "th" : "en";
+  try { localStorage.setItem("folio.lang", state.lang); } catch { /* ignore */ }
   applyChrome();
-  renderReady();
-  renderError();
-  renderActivity();
-  renderResults();
-  renderLibrary();
-  renderConfirm();
+  render();
 }
 
-function renderReady() {
-  const files = state.files;
-  const line = $("ready-line");
-  const summary = summaryText();
-  line.textContent = summary || t("empty.shelf");
-  const count = $("library-count");
-  count.textContent = String(files.length);
-  count.classList.toggle("is-busy", indexingCount() > 0);
-}
-
-function renderError() {
-  const el = $("form-error");
-  if (!state.error) {
-    el.hidden = true;
-    el.textContent = "";
-    return;
+function showScreen(name, back) {
+  document.documentElement.classList.toggle("is-back", Boolean(back));
+  state.screen = name;
+  $("screen-search").classList.toggle("is-on", name !== "library");
+  $("screen-library").classList.toggle("is-on", name === "library");
+  $("upload-card").hidden = name === "library" || (state.results && state.query);
+  for (const button of document.querySelectorAll(".dock button[data-screen]")) {
+    button.classList.toggle("is-active", button.dataset.screen === (name === "library" ? "library" : name === "upload" ? "upload" : "search"));
   }
-  el.hidden = false;
-  el.textContent = errorText();
+  if (name === "upload") $("upload-card").hidden = false;
+  history.replaceState(null, "", name === "library" ? "#library" : name === "upload" ? "#upload" : location.pathname + location.search);
+  moveIndicator();
+  render();
 }
 
-function jobCard(file) {
+function moveIndicator() {
+  const active = document.querySelector(".dock button.is-active");
+  const dock = $("dock");
+  if (!active || !dock) return;
+  const tab = active.dataset.screen || "search";
+  const next = tab === "library" || tab === "upload" ? tab : "search";
+  if (document.documentElement.dataset.nav && document.documentElement.dataset.nav !== next && !reducedMotion()) {
+    dock.classList.add("is-switching");
+    clearTimeout(moveIndicator.timer);
+    moveIndicator.timer = setTimeout(() => dock.classList.remove("is-switching"), 420);
+  }
+  document.documentElement.dataset.nav = next;
+  dock.dataset.tab = next;
+}
+
+function coverNode(file, compact) {
   const card = document.createElement("article");
-  card.className = "job";
-  const top = document.createElement("div");
-  top.className = "job-top";
-  const title = document.createElement("h3");
-  title.textContent = file.filename;
+  card.className = "cover-card";
+  const cover = document.createElement("div");
+  cover.className = "cover";
+  const shimmer = document.createElement("div");
+  shimmer.className = "shimmer";
+  cover.append(shimmer);
+  if (file.thumb) {
+    const img = document.createElement("img");
+    img.alt = "";
+    img.src = `/api/files/${file.id}/thumb`;
+    img.addEventListener("load", () => cover.classList.add("is-ready"));
+    img.addEventListener("error", () => cover.classList.add("is-ready"));
+    cover.append(img);
+  } else cover.classList.add("is-ready");
   const pill = document.createElement("span");
-  pill.className = "pill " + (file.status || "queued");
+  pill.className = "pill " + (file.status || "");
   pill.textContent = statusLabel(file);
-  top.append(title, pill);
-  card.append(top);
-  if (file.status !== "error") {
+  cover.append(pill);
+  if (state.selecting) {
+    const tick = document.createElement("label");
+    tick.className = "tick";
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.checked = state.selected.has(file.id);
+    box.setAttribute("aria-label", t("select.aria", { name: file.filename }));
+    box.addEventListener("change", () => {
+      if (box.checked) state.selected.add(file.id);
+      else state.selected.delete(file.id);
+      renderSelectBar();
+    });
+    tick.append(box);
+    cover.append(tick);
+  }
+  const name = document.createElement("h3");
+  name.className = "cover-name";
+  name.textContent = file.filename;
+  const meta = document.createElement("p");
+  meta.className = "cover-meta";
+  const bits = [sourceLabel(file.source)];
+  if (file.page_count) bits.push(file.page_count === 1 ? t("meta.onePage") : t("meta.pages", { count: file.page_count }));
+  if (file.created_at) bits.push(ago(file.created_at));
+  meta.textContent = bits.filter(Boolean).join(" · ");
+  card.append(cover, name, meta);
+  if (BUSY.has(file.status)) {
     const bar = document.createElement("div");
     bar.className = "bar";
-    bar.setAttribute("role", "progressbar");
-    bar.setAttribute("aria-valuemin", "0");
-    bar.setAttribute("aria-valuemax", "100");
-    bar.setAttribute("aria-valuenow", String(file.progress || 0));
     const fill = document.createElement("span");
-    fill.className = file.status || "";
     fill.style.width = Math.max(4, Math.min(100, file.progress || 0)) + "%";
     bar.append(fill);
     card.append(bar);
   }
-  const detail = document.createElement("p");
-  detail.className = "job-detail";
-  detail.textContent = file.status === "error" ? localize(file.error) || t("detail.couldNotRead") : localizeDetail(file.detail);
-  card.append(detail);
+  if (!compact && !state.selecting) {
+    const actions = document.createElement("div");
+    actions.className = "cover-actions";
+    if (file.status === "ready") {
+      const open = document.createElement("button");
+      open.type = "button";
+      open.textContent = t("action.open");
+      open.addEventListener("click", () => openViewer({ file_id: file.id, filename: file.filename, page: 1, page_count: file.page_count }));
+      actions.append(open);
+    }
+    if (file.status === "error") {
+      const retry = document.createElement("button");
+      retry.type = "button";
+      retry.textContent = t("action.retry");
+      retry.addEventListener("click", () => retryFile(file.id));
+      actions.append(retry);
+    }
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "danger";
+    remove.textContent = t("action.delete");
+    remove.addEventListener("click", () => askDelete({
+      ids: [file.id],
+      messageKey: "confirm.deleteNamed",
+      messageVars: { name: file.filename },
+      yesKey: "action.deleteFile",
+    }));
+    actions.append(remove);
+    card.append(actions);
+  }
+  if (!state.selecting) {
+    cover.addEventListener("click", () => {
+      if (file.status === "ready" || file.thumb) openViewer({ file_id: file.id, filename: file.filename, page: 1, page_count: file.page_count });
+    });
+  }
   return card;
 }
 
-function renderActivity() {
-  const host = $("activity");
-  host.replaceChildren();
-  const items = [
-    ...state.optimistic,
-    ...state.files.filter((file) => {
-      if (state.dismissed.has(file.id)) return false;
-      return BUSY.has(file.status) || file.status === "error";
-    }),
-  ];
-  for (const file of items) host.append(jobCard(file));
+function renderLibrary() {
+  const shown = state.files.filter(matchesFilters);
+  const recent = [...state.files].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at))).slice(0, 8);
+  const carousel = $("carousel");
+  carousel.replaceChildren();
+  for (const file of recent) carousel.append(coverNode(file, true));
+  const grid = $("library-grid");
+  grid.replaceChildren();
+  if (!shown.length) {
+    $("library-empty").hidden = false;
+    $("library-empty").textContent = state.files.length ? t("empty.filter", { needle: t("filter.title") }) : t("empty.library");
+  } else {
+    $("library-empty").hidden = true;
+    for (const file of shown) grid.append(coverNode(file, false));
+  }
+  renderSelectBar();
+}
+
+function renderSelectBar() {
+  const bar = $("select-bar");
+  const count = state.selected.size;
+  bar.hidden = !state.selecting;
+  document.body.classList.toggle("is-selecting", state.selecting);
+  $("bulk-label").textContent = count === 1 ? t("bulk.selectedOne") : t("bulk.selectedMany", { count });
+  $("bulk-delete").textContent = count === 1 ? t("bulk.deleteOne") : t("bulk.deleteMany", { count });
+  $("bulk-delete").disabled = count === 0;
 }
 
 function renderResults() {
   const section = $("results");
-  const list = $("result-list");
-  const empty = $("empty-results");
-  const meta = $("results-meta");
-  if (state.results === null) {
+  const note = $("index-note");
+  const text = state.results ? indexingNote(indexingCount()) : "";
+  note.hidden = !text || !state.results;
+  note.textContent = text;
+  if (!state.results) {
     section.hidden = true;
-    $("index-note").hidden = true;
+    $("upload-card").hidden = state.screen === "library";
     return;
   }
   section.hidden = false;
+  $("upload-card").hidden = state.screen !== "upload";
   const data = state.results;
-  meta.textContent = data.total
+  $("results-meta").textContent = data.total
     ? t(data.total === 1 ? "results.one" : "results.many", { count: data.total, ms: data.took_ms })
     : t("results.none", { ms: data.took_ms });
-  const fileIds = [...new Set((data.results || []).map((hit) => hit.file_id))];
-  const removeResults = $("results-delete");
-  removeResults.hidden = fileIds.length === 0;
-  removeResults.textContent = fileIds.length === 1 ? t("results.deleteThis") : t("results.deleteMany", { count: fileIds.length });
-  const note = $("index-note");
-  const text = indexingNote(indexingCount());
-  note.hidden = !text;
-  note.textContent = text;
+  const ids = [...new Set((data.results || []).map((hit) => hit.file_id))];
+  const remove = $("results-delete");
+  remove.hidden = !ids.length;
+  remove.textContent = ids.length === 1 ? t("results.deleteThis") : t("results.deleteMany", { count: ids.length });
+  const list = $("result-list");
+  const empty = $("empty-results");
   list.replaceChildren();
   if (!data.results.length) {
     empty.hidden = false;
@@ -407,219 +510,143 @@ function renderResults() {
 
 function resultCard(hit) {
   const article = document.createElement("article");
-  article.className = "hit";
-  const open = document.createElement("button");
-  open.type = "button";
-  open.className = "hit-open";
-  const body = document.createElement("span");
-  body.className = "hit-body";
-  const row = document.createElement("span");
-  row.className = "hit-title-row";
-  const title = document.createElement("span");
-  title.className = "hit-title";
+  article.className = "result";
+  const thumb = document.createElement("img");
+  thumb.className = "result-thumb";
+  thumb.alt = "";
+  const file = state.files.find((item) => item.id === hit.file_id);
+  if (file?.thumb) thumb.src = `/api/files/${hit.file_id}/thumb`;
+  const body = document.createElement("div");
+  const title = document.createElement("h3");
   title.textContent = hit.filename;
-  row.append(title);
-  if (hit.method === "ocr") {
-    const flag = document.createElement("span");
-    flag.className = "flag";
-    flag.textContent = t("hit.scanned");
-    row.append(flag);
-  }
-  const snippet = document.createElement("span");
+  const snippet = document.createElement("p");
   snippet.className = "snippet";
   snippet.innerHTML = hit.snippet || "";
-  body.append(row, snippet);
   const chip = document.createElement("span");
   chip.className = "page-chip";
   chip.textContent = hit.method === "filename" ? t("hit.file") : t("hit.page", { page: hit.page });
-  open.append(body, chip);
-  open.addEventListener("click", () => openViewer(hit));
-  const remove = document.createElement("button");
-  remove.type = "button";
-  remove.className = "hit-delete";
-  remove.textContent = t("hit.delete");
-  remove.addEventListener("click", () =>
-    askDelete({
-      ids: [hit.file_id],
-      messageKey: "confirm.deleteNamed",
-      messageVars: { name: hit.filename },
-      yesKey: "action.deleteFile",
-    })
-  );
-  article.append(open, remove);
+  if (hit.method === "ocr") chip.textContent += " · " + t("hit.scanned");
+  const del = document.createElement("button");
+  del.type = "button";
+  del.className = "hit-delete";
+  del.textContent = t("hit.delete");
+  del.addEventListener("click", () => askDelete({
+    ids: [hit.file_id],
+    messageKey: "confirm.deleteNamed",
+    messageVars: { name: hit.filename },
+    yesKey: "action.deleteFile",
+  }));
+  body.append(title, snippet, chip, del);
+  article.append(thumb, body);
+  article.addEventListener("click", (event) => {
+    if (event.target.closest("button")) return;
+    openViewer(hit);
+  });
   return article;
 }
 
-function visibleFiles() {
-  const needle = state.filter.trim().toLowerCase();
-  const ranked = [...state.files].sort((a, b) => {
-    const score = (file) => (file.status === "error" ? 1 : BUSY.has(file.status) ? 0 : 2);
-    return score(a) - score(b);
-  });
-  if (!needle) return ranked;
-  return ranked.filter((file) => (file.filename || "").toLowerCase().includes(needle));
-}
-
-function renderLibrary() {
-  const host = $("drawer-body");
-  const tools = $("drawer-tools");
-  const known = new Set(state.files.map((file) => file.id));
-  for (const id of [...state.selected]) {
-    if (!known.has(id)) state.selected.delete(id);
-  }
+function renderActivity() {
+  const host = $("activity");
   host.replaceChildren();
-  if (!state.files.length) {
-    tools.hidden = true;
-    $("bulk-bar").hidden = true;
-    const empty = document.createElement("p");
-    empty.className = "empty-library";
-    empty.textContent = t("empty.library");
-    host.append(empty);
-    return;
+  const items = [...state.optimistic, ...state.files.filter((file) => BUSY.has(file.status) || file.status === "error")];
+  for (const file of items) {
+    const card = document.createElement("article");
+    card.className = "job";
+    const top = document.createElement("div");
+    top.className = "job-top";
+    const title = document.createElement("h3");
+    title.textContent = file.filename;
+    const pill = document.createElement("span");
+    pill.className = "pill " + (file.status || "queued");
+    pill.textContent = statusLabel(file);
+    top.append(title, pill);
+    card.append(top);
+    if (file.status !== "error") {
+      const bar = document.createElement("div");
+      bar.className = "bar";
+      const fill = document.createElement("span");
+      fill.style.width = Math.max(4, Math.min(100, file.progress || 0)) + "%";
+      bar.append(fill);
+      card.append(bar);
+    }
+    const detail = document.createElement("p");
+    detail.className = "job-detail";
+    detail.textContent = file.status === "error" ? localize(file.error) || t("detail.couldNotRead") : localizeDetail(file.detail);
+    card.append(detail);
+    host.append(card);
   }
-  tools.hidden = false;
-  const shown = visibleFiles();
-  if (!shown.length) {
-    const empty = document.createElement("p");
-    empty.className = "empty-library";
-    empty.textContent = t("empty.filter", { needle: state.filter.trim() });
-    host.append(empty);
-  } else {
-    for (const file of shown) host.append(fileRow(file));
-  }
-  const shownIds = shown.map((file) => file.id);
-  const selectedShown = shownIds.filter((id) => state.selected.has(id)).length;
-  const selectAll = $("select-all");
-  selectAll.checked = shownIds.length > 0 && selectedShown === shownIds.length;
-  selectAll.indeterminate = selectedShown > 0 && selectedShown < shownIds.length;
-  selectAll.disabled = shownIds.length === 0;
-  $("select-all-label").textContent = state.filter.trim() ? t("select.shown") : t("select.all");
-  const matching = $("delete-matching");
-  const needle = state.filter.trim();
-  matching.hidden = !needle || shownIds.length === 0;
-  matching.textContent = shownIds.length === 1 ? t("delete.matchOne") : t("delete.matchMany", { count: shownIds.length });
-  const selected = state.files.filter((file) => state.selected.has(file.id));
-  const bar = $("bulk-bar");
-  bar.hidden = selected.length === 0 || state.confirm !== null;
-  $("bulk-label").textContent = selected.length === 1 ? t("bulk.selectedOne") : t("bulk.selectedMany", { count: selected.length });
-  $("bulk-delete").textContent = selected.length === 1 ? t("bulk.deleteOne") : t("bulk.deleteMany", { count: selected.length });
 }
 
-function fileRow(file) {
-  const row = document.createElement("article");
-  const tone = file.status === "ready" ? "is-ready" : file.status === "error" ? "is-error" : file.status === "ocr" ? "is-ocr" : BUSY.has(file.status) ? "is-busy" : "";
-  row.className = "file-row" + (tone ? " " + tone : "");
-  const box = document.createElement("input");
-  box.type = "checkbox";
-  box.className = "file-check";
-  box.checked = state.selected.has(file.id);
-  box.setAttribute("aria-label", t("select.aria", { name: file.filename }));
-  box.addEventListener("change", () => {
-    if (box.checked) state.selected.add(file.id);
-    else state.selected.delete(file.id);
-    renderLibrary();
-  });
-  const main = document.createElement("div");
-  const top = document.createElement("div");
-  top.className = "file-top";
-  const name = document.createElement("h3");
-  name.className = "file-name";
-  name.textContent = file.filename;
-  const pill = document.createElement("span");
-  pill.className = "pill " + file.status;
-  pill.textContent = statusLabel(file);
-  top.append(name, pill);
-  const meta = document.createElement("p");
-  meta.className = "file-meta";
-  const bits = [sourceLabel(file.source), formatBytes(file.size_bytes)];
-  if (file.page_count) {
-    bits.push(file.page_count === 1 ? t("meta.onePage") : t("meta.pages", { count: file.page_count }));
-  }
-  if (file.ocr_pages) bits.push(file.ocr_pages === 1 ? t("meta.oneScanned") : t("meta.scanned", { count: file.ocr_pages }));
-  if (file.created_at) bits.push(ago(file.created_at));
-  meta.textContent = bits.filter(Boolean).join(" · ");
-  const extra = document.createElement("p");
-  extra.className = "file-meta";
-  extra.textContent = file.status === "error" ? localize(file.error) || t("detail.failedFallback") : file.status === "ready" ? "" : localizeDetail(file.detail);
-  const actions = document.createElement("div");
-  actions.className = "file-actions";
-  if (file.status === "error") {
-    const retry = document.createElement("button");
-    retry.type = "button";
-    retry.textContent = t("action.retry");
-    retry.addEventListener("click", () => retryFile(file.id));
-    actions.append(retry);
-  }
-  if (file.status === "ready") {
-    const open = document.createElement("button");
-    open.type = "button";
-    open.textContent = t("action.open");
-    open.addEventListener("click", () =>
-      openViewer({
-        file_id: file.id,
-        filename: file.filename,
-        page: 1,
-        page_count: file.page_count,
-      })
-    );
-    actions.append(open);
-  }
-  const remove = document.createElement("button");
-  remove.type = "button";
-  remove.className = "danger";
-  remove.textContent = t("action.delete");
-  remove.addEventListener("click", () =>
-    askDelete({
-      ids: [file.id],
-      messageKey: "confirm.deleteNamed",
-      messageVars: { name: file.filename },
-      yesKey: "action.deleteFile",
-    })
-  );
-  actions.append(remove);
-  main.append(top, meta);
-  if (BUSY.has(file.status)) {
-    const bar = document.createElement("div");
-    bar.className = "bar";
-    bar.setAttribute("role", "progressbar");
-    bar.setAttribute("aria-valuemin", "0");
-    bar.setAttribute("aria-valuemax", "100");
-    bar.setAttribute("aria-valuenow", String(file.progress || 0));
-    const fill = document.createElement("span");
-    fill.className = file.status;
-    fill.style.width = Math.max(4, Math.min(100, file.progress || 0)) + "%";
-    bar.append(fill);
-    main.append(bar);
-  }
-  if (extra.textContent) main.append(extra);
-  main.append(actions);
-  row.append(box, main);
-  return row;
+function renderReady() {
+  $("ready-line").textContent = summaryText() || t("empty.shelf");
 }
 
-function askDelete(spec) {
-  state.confirm = spec;
-  openLibrary();
-  renderConfirm();
-  renderLibrary();
-  $("confirm-yes").focus();
+function renderError() {
+  const el = $("form-error");
+  const text = errorText();
+  el.hidden = !text;
+  el.textContent = text;
 }
 
 function renderConfirm() {
   const panel = $("confirm-panel");
+  const back = $("confirm-back");
   if (!state.confirm) {
     panel.hidden = true;
+    back.hidden = true;
     return;
   }
   panel.hidden = false;
+  back.hidden = false;
   $("confirm-text").textContent = t(state.confirm.messageKey, state.confirm.messageVars);
   $("confirm-yes").textContent = t(state.confirm.yesKey || "action.delete", state.confirm.yesVars);
+}
+
+function render() {
+  applyChrome();
+  renderReady();
+  renderError();
+  renderActivity();
+  renderResults();
+  renderLibrary();
+  renderConfirm();
+  $("upload-card").classList.toggle("is-focus", state.screen === "upload");
+}
+
+function askDelete(spec) {
+  state.confirm = spec;
+  renderConfirm();
+  $("confirm-yes").focus();
 }
 
 function cancelDelete() {
   state.confirm = null;
   renderConfirm();
-  renderLibrary();
+}
+
+async function confirmDelete() {
+  const spec = state.confirm;
+  if (!spec) return;
+  state.confirm = null;
+  renderConfirm();
+  const body = spec.filename ? { filename: spec.filename } : spec.all ? { all: true } : { ids: spec.ids || [] };
+  try {
+    const res = await fetch("/api/files/delete", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) state.error = data.detail ? { server: data.detail } : { key: "error.deleteFailed" };
+    else {
+      for (const file of data.deleted || []) state.selected.delete(file.id);
+      if (!(state.error && state.error.key === "error.ocrUnavailable")) state.error = "";
+      if (state.results && state.query) runSearch(state.query);
+    }
+  } catch {
+    state.error = { key: "error.deleteFailed" };
+  }
+  await refreshFiles();
 }
 
 async function retryFile(id) {
@@ -634,77 +661,66 @@ async function retryFile(id) {
   await refreshFiles();
 }
 
-async function confirmDelete() {
-  const spec = state.confirm;
-  if (!spec) return;
-  state.confirm = null;
-  renderConfirm();
-  const body = spec.filename
-    ? { filename: spec.filename }
-    : spec.all
-      ? { all: true }
-      : { ids: spec.ids || [] };
-  try {
-    const res = await fetch("/api/files/delete", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      state.error = data.detail ? { server: data.detail } : { key: "error.deleteFailed" };
-    } else {
-      const gone = new Set((data.deleted || []).map((file) => file.id));
-      for (const id of gone) state.selected.delete(id);
-      state.error = "";
-      if (state.results && state.query) runSearch(state.query);
-    }
-  } catch {
-    state.error = { key: "error.deleteFailed" };
-  }
-  await refreshFiles();
-}
-
 function openViewer(hit) {
   const page = hit.page || 1;
-  state.viewer = hit;
-  $("viewer").hidden = false;
-  $("viewer-name").textContent = hit.filename;
-  $("viewer-page").textContent = hit.method === "filename"
-    ? t("viewer.filenameMatch")
-    : hit.page_count
-      ? t("viewer.pageOf", { page, total: hit.page_count })
-      : t("viewer.page", { page });
-  const href = `/api/files/${hit.file_id}/pdf?page=${page}#page=${page}`;
-  $("viewer-open").href = href;
-  const frame = $("viewer-frame");
-  frame.src = "about:blank";
-  frame.src = href;
-  $("viewer-close").focus();
+  withViewTransition(() => {
+    $("viewer").hidden = false;
+    $("viewer-name").textContent = hit.filename;
+    $("viewer-page").textContent = hit.method === "filename"
+      ? t("viewer.filenameMatch")
+      : hit.page_count
+        ? t("viewer.pageOf", { page, total: hit.page_count })
+        : t("viewer.page", { page });
+    const href = `/api/files/${hit.file_id}/pdf?page=${page}#page=${page}`;
+    $("viewer-open").href = href;
+    const frame = $("viewer-frame");
+    frame.src = "about:blank";
+    frame.src = href;
+    $("viewer-close").focus();
+  });
 }
 
 function closeViewer() {
-  state.viewer = null;
-  $("viewer").hidden = true;
-  $("viewer-frame").src = "about:blank";
+  withViewTransition(() => {
+    $("viewer").hidden = true;
+    $("viewer-frame").src = "about:blank";
+  }, true);
 }
 
-function openLibrary() {
-  $("drawer").hidden = false;
-  $("backdrop").hidden = false;
-  $("library-btn").setAttribute("aria-expanded", "true");
-  $("drawer-close").focus();
+async function refreshFiles() {
+  try {
+    const res = await fetch("/api/files");
+    if (res.ok) {
+      const data = await res.json();
+      state.files = data.files || [];
+      render();
+    }
+  } catch { /* keep the last list */ }
+  finally { schedulePoll(); }
 }
 
-function closeLibrary() {
-  $("drawer").hidden = true;
-  $("backdrop").hidden = true;
-  $("library-btn").setAttribute("aria-expanded", "false");
+function schedulePoll() {
+  clearTimeout(state.timer);
+  const busy = state.files.some((file) => BUSY.has(file.status)) || state.optimistic.length;
+  const delay = document.hidden ? 12000 : busy ? 800 : 4000;
+  state.timer = setTimeout(refreshFiles, delay);
+}
+
+async function loadHealth() {
+  try {
+    const res = await fetch("/api/health");
+    if (!res.ok) return;
+    const data = await res.json();
+    state.limits = data.limits;
+    state.persistence = data.persistence;
+    state.ocrReady = data.ocr_ready !== false;
+    if (!state.ocrReady) state.error = { key: "error.ocrUnavailable" };
+    applyChrome();
+  } catch { /* still usable */ }
 }
 
 async function runSearch(query) {
   const seq = ++state.searchSeq;
-  $("search-btn").textContent = t("search.searching");
   try {
     const res = await fetch("/api/search?" + new URLSearchParams({ q: query, limit: "20" }));
     const data = await res.json();
@@ -720,10 +736,7 @@ async function runSearch(query) {
     if (seq !== state.searchSeq) return;
     state.error = { key: "error.offline" };
   } finally {
-    if (seq === state.searchSeq) {
-      $("search-btn").textContent = t("search.button");
-      render();
-    }
+    if (seq === state.searchSeq) render();
   }
 }
 
@@ -733,10 +746,11 @@ function setQuery(query) {
   const url = new URL(location.href);
   if (cleaned) url.searchParams.set("q", cleaned);
   else url.searchParams.delete("q");
-  history.replaceState(null, "", url);
+  if (state.lang) url.searchParams.set("lang", state.lang);
+  history.replaceState(null, "", url.pathname + url.search + (state.screen === "library" ? "#library" : state.screen === "upload" ? "#upload" : ""));
   if (cleaned.length < 2) {
     state.results = null;
-    state.searchSeq++;
+    state.searchSeq += 1;
     render();
     return;
   }
@@ -746,13 +760,7 @@ function setQuery(query) {
 async function addFiles(fileList) {
   const list = [...fileList].filter(Boolean);
   if (!list.length) return;
-  const locals = list.map((file) => ({
-    localId: crypto.randomUUID(),
-    filename: file.name,
-    status: "uploading",
-    progress: 12,
-    detail: "Uploading…",
-  }));
+  const locals = list.map((file) => ({ localId: crypto.randomUUID(), filename: file.name, status: "uploading", progress: 12, detail: "Uploading…" }));
   state.optimistic.push(...locals);
   state.error = "";
   render();
@@ -779,13 +787,7 @@ async function addLink(url) {
   const cleaned = url.trim();
   if (!cleaned) return;
   state.error = "";
-  state.optimistic.push({
-    localId: "link",
-    filename: t("detail.sharedLink"),
-    status: "downloading",
-    progress: 8,
-    detail: "Sending the link…",
-  });
+  state.optimistic.push({ localId: "link", filename: t("detail.sharedLink"), status: "downloading", progress: 8, detail: "Sending the link…" });
   render();
   try {
     const res = await fetch("/api/links", {
@@ -795,10 +797,7 @@ async function addLink(url) {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) state.error = data.detail ? { server: data.detail } : { key: "error.linkFailed" };
-    else {
-      $("link-input").value = "";
-      $("drawer-link").value = "";
-    }
+    else $("link-input").value = "";
   } catch {
     state.error = { key: "error.linkFailed" };
   } finally {
@@ -807,25 +806,27 @@ async function addLink(url) {
   }
 }
 
-function hasFiles(event) {
-  return [...(event.dataTransfer?.types || [])].includes("Files");
+function openFilter(open) {
+  $("filter-sheet").hidden = !open;
+  $("filter-back").hidden = !open;
+  $("filter-btn").setAttribute("aria-expanded", String(open));
 }
 
 let dragDepth = 0;
 window.addEventListener("dragenter", (event) => {
-  if (!hasFiles(event)) return;
+  if (![...(event.dataTransfer?.types || [])].includes("Files")) return;
   dragDepth += 1;
   document.body.classList.add("is-drag");
 });
 window.addEventListener("dragleave", () => {
   dragDepth = Math.max(0, dragDepth - 1);
-  if (dragDepth === 0) document.body.classList.remove("is-drag");
+  if (!dragDepth) document.body.classList.remove("is-drag");
 });
 window.addEventListener("dragover", (event) => {
-  if (hasFiles(event)) event.preventDefault();
+  if ([...(event.dataTransfer?.types || [])].includes("Files")) event.preventDefault();
 });
 window.addEventListener("drop", (event) => {
-  if (!hasFiles(event)) return;
+  if (![...(event.dataTransfer?.types || [])].includes("Files")) return;
   event.preventDefault();
   dragDepth = 0;
   document.body.classList.remove("is-drag");
@@ -836,90 +837,48 @@ $("file-input").addEventListener("change", () => {
   addFiles($("file-input").files);
   $("file-input").value = "";
 });
-function browse() {
-  $("file-input").click();
-}
+function browse() { $("file-input").click(); }
 $("drop").addEventListener("click", browse);
 $("drop").addEventListener("keydown", (event) => {
-  if (event.key === "Enter" || event.key === " ") {
-    event.preventDefault();
-    browse();
-  }
+  if (event.key === "Enter" || event.key === " ") { event.preventDefault(); browse(); }
 });
-$("drawer-browse").addEventListener("click", browse);
-
-$("search-form").addEventListener("submit", (event) => {
-  event.preventDefault();
-  setQuery($("q").value);
-});
+$("search-form").addEventListener("submit", (event) => { event.preventDefault(); setQuery($("q").value); });
 let debounce;
 $("q").addEventListener("input", () => {
   clearTimeout(debounce);
   const value = $("q").value;
-  if (!value.trim()) {
-    setQuery("");
-    return;
-  }
+  if (!value.trim()) { setQuery(""); return; }
   debounce = setTimeout(() => setQuery(value), 280);
 });
-
-$("link-form").addEventListener("submit", (event) => {
-  event.preventDefault();
-  addLink($("link-input").value);
-});
-$("drawer-link-form").addEventListener("submit", (event) => {
-  event.preventDefault();
-  addLink($("drawer-link").value);
-});
-
-$("library-btn").addEventListener("click", () => {
-  if ($("drawer").hidden) openLibrary();
-  else closeLibrary();
-});
-$("results-add").addEventListener("click", openLibrary);
-$("drawer-close").addEventListener("click", closeLibrary);
-$("backdrop").addEventListener("click", () => {
-  closeLibrary();
-  closeViewer();
-});
+$("link-form").addEventListener("submit", (event) => { event.preventDefault(); addLink($("link-input").value); });
+$("filter-btn").addEventListener("click", () => openFilter($("filter-sheet").hidden));
+$("filter-back").addEventListener("click", () => openFilter(false));
+$("filter-done").addEventListener("click", () => openFilter(false));
+$("confirm-yes").addEventListener("click", confirmDelete);
+$("confirm-no").addEventListener("click", cancelDelete);
+$("confirm-back").addEventListener("click", cancelDelete);
 $("viewer-close").addEventListener("click", closeViewer);
-$("brand").addEventListener("click", (event) => {
-  event.preventDefault();
-  $("q").value = "";
-  setQuery("");
-  closeViewer();
-  closeLibrary();
-  window.scrollTo({ top: 0, behavior: "smooth" });
-});
-
-$("file-filter").addEventListener("input", () => {
-  state.filter = $("file-filter").value;
-  renderLibrary();
-});
-$("select-all").addEventListener("change", () => {
-  const shown = visibleFiles();
-  if ($("select-all").checked) {
-    for (const file of shown) state.selected.add(file.id);
-  } else {
-    for (const file of shown) state.selected.delete(file.id);
-  }
-  renderLibrary();
-});
-$("clear-selection").addEventListener("click", () => {
-  state.selected.clear();
-  renderLibrary();
-});
-$("delete-matching").addEventListener("click", () => {
-  const shown = visibleFiles();
-  const needle = state.filter.trim();
-  if (!needle || !shown.length) return;
+$("results-delete").addEventListener("click", () => {
+  const ids = [...new Set((state.results?.results || []).map((hit) => hit.file_id))];
+  const names = [...new Set((state.results?.results || []).map((hit) => hit.filename))];
+  if (!ids.length) return;
   askDelete({
-    filename: needle,
-    messageKey: "confirm.deleteMatching",
-    messageVars: { count: shown.length, needle },
-    yesKey: shown.length === 1 ? "action.deleteFile" : "bulk.deleteMany",
-    yesVars: { count: shown.length },
+    ids,
+    messageKey: ids.length === 1 ? "confirm.deleteNamed" : "confirm.deleteResults",
+    messageVars: ids.length === 1 ? { name: names[0] } : { count: ids.length },
+    yesKey: ids.length === 1 ? "action.deleteFile" : "bulk.deleteMany",
+    yesVars: { count: ids.length },
   });
+});
+$("select-toggle").addEventListener("click", () => {
+  state.selecting = !state.selecting;
+  if (!state.selecting) state.selected.clear();
+  render();
+});
+$("select-cancel").addEventListener("click", () => {
+  state.selecting = false;
+  state.selected.clear();
+  render();
 });
 $("bulk-delete").addEventListener("click", () => {
   const chosen = state.files.filter((file) => state.selected.has(file.id));
@@ -932,28 +891,18 @@ $("bulk-delete").addEventListener("click", () => {
     yesVars: { count: chosen.length },
   });
 });
-$("confirm-yes").addEventListener("click", confirmDelete);
-$("confirm-no").addEventListener("click", cancelDelete);
-$("results-delete").addEventListener("click", () => {
-  const ids = [...new Set((state.results?.results || []).map((hit) => hit.file_id))];
-  if (!ids.length) return;
-  const names = [...new Set((state.results.results || []).map((hit) => hit.filename))];
-  askDelete({
-    ids,
-    messageKey: ids.length === 1 ? "confirm.deleteNamed" : "confirm.deleteResults",
-    messageVars: ids.length === 1 ? { name: names[0] } : { count: ids.length },
-    yesKey: ids.length === 1 ? "action.deleteFile" : "bulk.deleteMany",
-    yesVars: { count: ids.length },
-  });
-});
+for (const button of document.querySelectorAll(".dock button[data-screen]")) {
+  button.addEventListener("click", () => showScreen(button.dataset.screen, button.dataset.screen === "search" && state.screen === "library"));
+}
+$("nav-lang").addEventListener("click", () => setLanguage(state.lang === "th" ? "en" : "th"));
 $("lang-en").addEventListener("click", () => setLanguage("en"));
 $("lang-th").addEventListener("click", () => setLanguage("th"));
-
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") {
     if (state.confirm) cancelDelete();
+    else if (!$("filter-sheet").hidden) openFilter(false);
     else if (!$("viewer").hidden) closeViewer();
-    else closeLibrary();
+    else if (state.selecting) { state.selecting = false; state.selected.clear(); render(); }
     return;
   }
   if (event.key === "/" && document.activeElement?.tagName !== "INPUT") {
@@ -961,6 +910,7 @@ document.addEventListener("keydown", (event) => {
     $("q").focus();
   }
 });
+window.addEventListener("resize", moveIndicator);
 document.addEventListener("visibilitychange", schedulePoll);
 
 document.documentElement.classList.add("booting");
@@ -969,8 +919,22 @@ fetch("/static/i18n.json")
   .then((catalog) => {
     STRINGS = catalog;
     state.lang = detectLanguage();
+    const hash = location.hash;
+    if (hash === "#library" || hash === "#select") {
+      state.screen = "library";
+      state.selecting = hash === "#select";
+      $("screen-search").classList.remove("is-on");
+      $("screen-library").classList.add("is-on");
+    } else if (hash === "#upload") {
+      state.screen = "upload";
+    }
+    const active = state.screen === "library" ? "library" : state.screen === "upload" ? "upload" : "search";
+    for (const button of document.querySelectorAll(".dock button[data-screen]")) {
+      button.classList.toggle("is-active", button.dataset.screen === active);
+    }
     document.documentElement.classList.remove("booting");
     applyChrome();
+    requestAnimationFrame(moveIndicator);
     const initial = new URL(location.href).searchParams.get("q") || "";
     if (initial) {
       $("q").value = initial;
@@ -979,6 +943,4 @@ fetch("/static/i18n.json")
     loadHealth().then(render);
     refreshFiles();
   })
-  .catch(() => {
-    document.documentElement.classList.remove("booting");
-  });
+  .catch(() => document.documentElement.classList.remove("booting"));
