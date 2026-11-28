@@ -14,24 +14,6 @@
   <div class="glow" aria-hidden="true"></div>
   <header class="topbar">
     <p class="kicker" id="brand-kicker">Enjoy reading</p>
-    <nav class="dock" id="dock" aria-label="Primary">
-      <button type="button" data-screen="search" class="is-active" id="nav-search">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10.5 12 4l8 6.5V20a1 1 0 0 1-1 1h-5v-6H10v6H5a1 1 0 0 1-1-1v-9.5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
-        <span id="nav-search-label">Home</span>
-      </button>
-      <button type="button" data-screen="library" id="nav-library">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
-        <span id="nav-library-label">Groups</span>
-      </button>
-      <button type="button" data-screen="upload" class="nav-plus" id="nav-upload" aria-label="Upload">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5.5v13M5.5 12h13" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-        <span id="nav-upload-label" class="sr-only">Upload</span>
-      </button>
-      <button type="button" data-screen="account" id="nav-account">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M5.2 19.2c1.5-3.1 3.7-4.6 6.8-4.6s5.3 1.5 6.8 4.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-        <span id="nav-account-label">Account</span>
-      </button>
-    </nav>
     <div class="lang-switch" id="lang-switch" role="group" aria-label="Language">
       <button type="button" id="lang-en" data-lang="en" aria-pressed="true">EN</button>
       <button type="button" id="lang-th" data-lang="th" aria-pressed="false">ไทย</button>
@@ -283,6 +265,25 @@
       <div class="viewer-pages" id="viewer-pages" tabindex="0" aria-label="PDF page"></div>
     </div>
   </div>
+
+  <nav class="dock" id="dock" aria-label="Primary">
+    <button type="button" data-screen="search" class="is-active" id="nav-search">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10.5 12 4l8 6.5V20a1 1 0 0 1-1 1h-5v-6H10v6H5a1 1 0 0 1-1-1v-9.5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
+      <span id="nav-search-label">Home</span>
+    </button>
+    <button type="button" data-screen="library" id="nav-library">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
+      <span id="nav-library-label">Groups</span>
+    </button>
+    <button type="button" data-screen="upload" class="nav-plus" id="nav-upload" aria-label="Upload">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5.5v13M5.5 12h13" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      <span id="nav-upload-label" class="sr-only">Upload</span>
+    </button>
+    <button type="button" data-screen="account" id="nav-account">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M5.2 19.2c1.5-3.1 3.7-4.6 6.8-4.6s5.3 1.5 6.8 4.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+      <span id="nav-account-label">Account</span>
+    </button>
+  </nav>
 
   <div class="drag-veil" aria-hidden="true"><p id="drag-label">Drop PDFs to add them</p></div>
   <input id="file-input" type="file" accept="application/pdf,.pdf" multiple hidden />

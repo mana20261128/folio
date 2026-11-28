@@ -10,7 +10,8 @@ from pathlib import Path
 import requests
 
 from app.config import Settings
-from app.mailer import CAP_MESSAGE, COOLDOWN_MESSAGE, DAILY_CAP, Mailer, redact_mail_url
+from app.config import clean_gas_url
+from app.mailer import CAP_MESSAGE, COOLDOWN_MESSAGE, DAILY_CAP, Mailer, gas_target_shape, redact_mail_url
 
 
 SECRET = "super-secret-key"
@@ -179,6 +180,29 @@ def test_daily_cap_stops_before_the_relay(monkeypatch):
     assert result["provider"] == "cap"
     assert result["message"] == CAP_MESSAGE
     assert calls["n"] == 0
+
+
+def test_gas_url_strips_quotes_and_404_logs_shape_without_the_key(monkeypatch, caplog):
+    quoted = f'  "https://script.google.com/macros/s/DEPLOYMENT/exec?key={SECRET}"  '
+    assert clean_gas_url(quoted) == f"https://script.google.com/macros/s/DEPLOYMENT/exec?key={SECRET}"
+    seen = {}
+
+    def fake_post(url, **kwargs):
+        seen["url"] = url
+        return _Response("missing", status_code=404)
+
+    monkeypatch.setattr("app.mailer.requests.post", fake_post)
+    mailer = Mailer(settings(gas_mail_url=quoted))
+    with caplog.at_level("WARNING"):
+        result = mailer.send("ada@example.com", "Hello", "<p>Hi</p>", "Hi")
+    assert result["delivered"] is False
+    assert seen["url"] == clean_gas_url(quoted)
+    assert SECRET not in caplog.text
+    assert "DEPLOYMENT" not in caplog.text
+    assert gas_target_shape(quoted) in caplog.text
+    assert "script.google.com …/exec key=present" in caplog.text
+    dev = "https://script.google.com/macros/s/ABC/dev"
+    assert gas_target_shape(dev) == "script.google.com …/dev key=absent"
 
 
 def test_redirect_to_ok_is_success():

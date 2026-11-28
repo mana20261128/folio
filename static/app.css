@@ -49,16 +49,15 @@
   --sans: Inter, "Noto Sans Thai", "Segoe UI", sans-serif;
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-top: env(safe-area-inset-top, 0px);
+  --dock-clearance: calc(108px + var(--safe-bottom));
 }
 
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html.booting body { visibility: hidden; }
 html, body { margin: 0; padding: 0; max-width: 100%; }
-html { scroll-padding-bottom: calc(120px + var(--safe-bottom)); }
+html { scroll-padding-bottom: var(--dock-clearance); }
 body {
-  min-height: 100vh;
-  min-height: 100svh;
   min-height: 100dvh;
   color: var(--ink);
   background: var(--mint);
@@ -85,8 +84,11 @@ img { max-width: 100%; display: block; }
   pointer-events: none;
   z-index: 0;
 }
-.topbar, .shell, .dock, .select-bar, .sheet, .viewer { position: relative; z-index: 1; }
+.shell, .select-bar, .sheet, .viewer { position: relative; z-index: 1; }
 .topbar {
+  /* No z-index here. A stacking context on the header would trap the fixed
+     dock underneath the later .shell layer, so taps would hit the page. */
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -120,7 +122,7 @@ img { max-width: 100%; display: block; }
   max-width: 100%;
   min-width: 0;
   margin: 0 auto;
-  padding: 12px 0 calc(196px + var(--safe-bottom));
+  padding: 12px 0 var(--dock-clearance);
 }
 .screen { min-width: 0; max-width: 100%; }
 .page-title {
@@ -436,7 +438,7 @@ mark { background: #f3e2c4; color: inherit; border-radius: 4px; padding: 0 2px; 
 
 .dock {
   position: fixed;
-  z-index: 30;
+  z-index: 1000;
   left: 0;
   right: 0;
   bottom: 0;
@@ -449,10 +451,11 @@ mark { background: #f3e2c4; color: inherit; border-radius: 4px; padding: 0 2px; 
   border-radius: 24px 24px 0 0;
   padding: 8px 10px calc(8px + var(--safe-bottom));
   box-shadow: 0 -10px 28px rgba(63, 92, 64, 0.1);
+  transform: none;
 }
 .dock button {
   position: relative;
-  z-index: 1;
+  z-index: auto;
   min-width: 64px;
   height: 56px;
   border: 0;
@@ -482,7 +485,7 @@ mark { background: #f3e2c4; color: inherit; border-radius: 4px; padding: 0 2px; 
 .dock .nav-plus.is-active { color: #fff; }
 .select-bar {
   position: fixed;
-  z-index: 32;
+  z-index: 1100;
   left: 50%;
   bottom: calc(14px + var(--safe-bottom));
   transform: translateX(-50%);
@@ -505,11 +508,11 @@ mark { background: #f3e2c4; color: inherit; border-radius: 4px; padding: 0 2px; 
   position: fixed;
   inset: 0;
   background: rgba(28, 28, 30, 0.28);
-  z-index: 40;
+  z-index: 1200;
 }
 .sheet {
   position: fixed;
-  z-index: 41;
+  z-index: 1210;
   left: 50%;
   bottom: calc(16px + var(--safe-bottom));
   transform: translateX(-50%);
@@ -537,7 +540,7 @@ mark { background: #f3e2c4; color: inherit; border-radius: 4px; padding: 0 2px; 
 .viewer {
   position: fixed;
   inset: 0;
-  z-index: 50;
+  z-index: 1300;
   background: rgba(28, 28, 30, 0.35);
   padding: calc(12px + var(--safe-top)) 12px calc(12px + var(--safe-bottom));
 }
@@ -612,7 +615,7 @@ html:has(.viewer:not([hidden])) .page-title { view-transition-name: none; }
   display: none;
   position: fixed;
   inset: 12px;
-  z-index: 60;
+  z-index: 1400;
   border: 1.5px dashed var(--ink);
   border-radius: 28px;
   background: rgba(249, 249, 249, 0.94);
@@ -626,10 +629,11 @@ body.is-drag .drag-veil { display: flex; }
 
 .screen { display: none; }
 .screen.is-on { display: block; animation: rise .34s cubic-bezier(.22, .8, .28, 1); }
+.doc-row, .cover-card { position: relative; z-index: auto; transform: none; }
 html.is-back .screen.is-on { animation-name: settle; }
 
 @keyframes rise {
-  from { opacity: 0; transform: translateY(14px); }
+  from { opacity: 0; }
   to { opacity: 1; }
 }
 @keyframes settle {
@@ -796,10 +800,11 @@ html.is-back::view-transition-new(root) { animation-name: vt-in-back; }
 .btn-danger { background: var(--coral); }
 @media (min-width: 768px) and (max-width: 899px) {
   .dock {
-    left: 50%;
-    right: auto;
+    left: 0;
+    right: 0;
     width: min(480px, calc(100% - 24px));
-    transform: translateX(-50%);
+    margin-inline: auto;
+    transform: none;
     bottom: calc(14px + var(--safe-bottom));
     border-radius: 28px;
   }
@@ -808,26 +813,28 @@ html.is-back::view-transition-new(root) { animation-name: vt-in-back; }
   .topbar {
     position: sticky;
     top: 0;
-    z-index: 30;
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
+    z-index: 40;
+    display: flex;
+    justify-content: space-between;
     align-items: center;
     gap: 16px;
     width: 100%;
     max-width: none;
     margin: 0;
+    min-height: 64px;
     padding: 10px max(24px, calc((100% - 1100px) / 2));
     background: var(--mint);
   }
   .dock {
-    position: static;
-    left: auto;
-    right: auto;
+    position: fixed;
+    z-index: 1000;
+    top: calc(10px + var(--safe-top));
     bottom: auto;
+    left: 0;
+    right: 0;
+    width: max-content;
+    margin-inline: auto;
     transform: none;
-    width: auto;
-    max-width: none;
-    margin: 0;
     border-radius: 0;
     background: transparent;
     box-shadow: none;

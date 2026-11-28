@@ -20,7 +20,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 import requests
 
-from app.config import Settings
+from app.config import Settings, clean_gas_url
 
 log = logging.getLogger("folio.mail")
 
@@ -44,8 +44,12 @@ class Mailer:
     _history: list[tuple[str, float, str]] = field(default_factory=list)
 
     @property
+    def gas_url(self) -> str:
+        return clean_gas_url(self.settings.gas_mail_url)
+
+    @property
     def configured(self) -> bool:
-        return bool(self.settings.gas_mail_url or self.settings.brevo_api_key or self.settings.resend_api_key)
+        return bool(self.gas_url or self.settings.brevo_api_key or self.settings.resend_api_key)
 
     def send(self, to: str, subject: str, html: str, text: str) -> dict:
         record = {"to": to, "subject": subject, "html": html, "text": text}
@@ -54,7 +58,7 @@ class Mailer:
         if blocked:
             record["blocked"] = blocked["provider"]
             return blocked
-        if self.settings.gas_mail_url and self._gas(to, subject, html, text):
+        if self.gas_url and self._gas(to, subject, html, text):
             self._mark(to)
             return {"delivered": True, "provider": "gas"}
         if self.settings.brevo_api_key and self._brevo(to, subject, html):
@@ -89,7 +93,7 @@ class Mailer:
         self._history.append((to.strip().lower(), time.monotonic(), _today()))
 
     def _gas(self, to: str, subject: str, html: str, text: str) -> bool:
-        url = self.settings.gas_mail_url
+        url = self.gas_url
         payload = json.dumps(
             {
                 "to": to,
@@ -114,6 +118,9 @@ class Mailer:
         body = (response.text or "").strip()
         if body == "ok":
             return True
+        if response.status_code == 404:
+            log.warning("GAS relay 404 via %s", gas_target_shape(url))
+            return False
         log.warning(
             "GAS relay rejected the message via %s (status %s): %s",
             redact_mail_url(url),
@@ -159,6 +166,21 @@ class Mailer:
         except requests.RequestException as exc:
             log.warning("Resend rejected the message for %s: %s", to, type(exc).__name__)
             return False
+
+
+def gas_target_shape(url: str) -> str:
+    """Host and path ending only. Never the script id or the key value."""
+    parts = urlsplit(clean_gas_url(url))
+    path = parts.path.rstrip("/")
+    if path.endswith("/exec"):
+        ending = "/exec"
+    elif path.endswith("/dev"):
+        ending = "/dev"
+    else:
+        ending = "/other"
+    names = [piece.split("=", 1)[0] for piece in (parts.query or "").split("&") if piece]
+    key = "present" if "key" in names else "absent"
+    return f"{parts.netloc or 'unknown-host'} …{ending} key={key}"
 
 
 def redact_mail_url(url: str) -> str:

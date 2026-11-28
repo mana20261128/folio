@@ -7,6 +7,14 @@ from dataclasses import dataclass
 from pathlib import Path
 
 
+def clean_gas_url(raw: str) -> str:
+    """Drop whitespace and a matching pair of quotes around a relay URL."""
+    text = (raw or "").strip()
+    while len(text) >= 2 and text[0] == text[-1] and text[0] in "\"'":
+        text = text[1:-1].strip()
+    return text
+
+
 def _int(name: str, default: int) -> int:
     raw = os.environ.get(name, "").strip()
     if not raw:
@@ -51,7 +59,7 @@ class Settings:
             hf_token=os.environ.get("HF_TOKEN", "").strip(),
             dataset_repo=os.environ.get("DATASET_REPO", "").strip(),
             admin_emails=os.environ.get("ADMIN_EMAILS", "").strip(),
-            gas_mail_url=os.environ.get("GAS_MAIL_URL", "").strip(),
+            gas_mail_url=clean_gas_url(os.environ.get("GAS_MAIL_URL", "")),
             brevo_api_key=os.environ.get("BREVO_API_KEY", "").strip(),
             resend_api_key=os.environ.get("RESEND_API_KEY", "").strip(),
             email_from=os.environ.get("EMAIL_FROM", "folio@localhost").strip() or "folio@localhost",
