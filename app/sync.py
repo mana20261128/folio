@@ -30,6 +30,7 @@ class DatasetSync:
         self.db = db
         self.last_error: str | None = None
         self.last_ok: str | None = None
+        self.schedule_count = 0
         self._timer: threading.Timer | None = None
         self._lock = threading.Lock()
 
@@ -69,9 +70,11 @@ class DatasetSync:
             log.warning("Dataset restore failed, starting with the local disk: %s", exc)
 
     def schedule(self) -> None:
-        if not self.enabled:
-            return
+        """Queue one dataset push. Repeated calls share that push."""
         with self._lock:
+            self.schedule_count += 1
+            if not self.enabled:
+                return
             if self._timer is not None:
                 self._timer.cancel()
             self._timer = threading.Timer(3.0, self._push)

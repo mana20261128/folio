@@ -36,6 +36,8 @@ class JobRunner:
         self._queue: queue.Queue[str] = queue.Queue()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self._cancel_lock = threading.Lock()
+        self._cancelled: set[str] = set()
 
     @property
     def alive(self) -> bool:
@@ -56,6 +58,19 @@ class JobRunner:
     def enqueue(self, file_id: str) -> None:
         self._queue.put(file_id)
 
+    def cancel(self, file_ids: list[str]) -> None:
+        """Ask the worker to abandon these files, including one it is reading now."""
+        with self._cancel_lock:
+            self._cancelled.update(file_ids)
+
+    def is_cancelled(self, file_id: str) -> bool:
+        with self._cancel_lock:
+            return file_id in self._cancelled
+
+    def forget_cancelled(self, file_id: str) -> None:
+        with self._cancel_lock:
+            self._cancelled.discard(file_id)
+
     def recover(self) -> None:
         for row in self.db.stuck_files():
             log.info("resuming %s (%s)", row["filename"], row["status"])
@@ -74,9 +89,14 @@ class JobRunner:
                 self._run(file_id)
             finally:
                 self._queue.task_done()
-                self.syncer.schedule()
+                if self.is_cancelled(file_id):
+                    self.forget_cancelled(file_id)
+                else:
+                    self.syncer.schedule()
 
     def _run(self, file_id: str) -> None:
+        if self.is_cancelled(file_id):
+            return
         row = self.db.get_file(file_id)
         if row is None or row["status"] in ("ready", "error"):
             return
@@ -85,7 +105,14 @@ class JobRunner:
                 self._import_folder(row)
                 return
             self._prepare_local_pdf(row)
-            index_pdf(self.db, self.settings, file_id)
+            if self.is_cancelled(file_id) or self.db.get_file(file_id) is None:
+                return
+            index_pdf(
+                self.db,
+                self.settings,
+                file_id,
+                stop=lambda: self.is_cancelled(file_id),
+            )
         except (LinkError, ValueError) as exc:
             self._fail(file_id, str(exc))
         except Exception:
@@ -187,7 +214,7 @@ class JobRunner:
         added = 0
         failed = 0
         for index, (provider, drive_id, name, download) in enumerate(remotes, start=1):
-            if self._stop.is_set():
+            if self._stop.is_set() or self.is_cancelled(file_id) or self.db.get_file(file_id) is None:
                 break
             if self.db.count_active() >= self.settings.max_files:
                 failed += 1
@@ -237,7 +264,12 @@ class JobRunner:
                     progress=15,
                     detail="Queued",
                 )
-                index_pdf(self.db, self.settings, child_id)
+                index_pdf(
+                    self.db,
+                    self.settings,
+                    child_id,
+                    stop=lambda child_id=child_id: self.is_cancelled(file_id) or self.is_cancelled(child_id),
+                )
                 added += 1
             except (LinkError, ValueError) as exc:
                 failed += 1

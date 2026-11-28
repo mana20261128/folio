@@ -10,7 +10,7 @@
   <link rel="stylesheet" href="/static/app.css" />
 </head>
 <body>
-  <div class="drag-veil" aria-hidden="true"><p>Drop PDFs to add them</p></div>
+  <div class="drag-veil" aria-hidden="true"><p id="drag-label">Drop PDFs to add them</p></div>
   <header class="topbar">
     <a class="brand" href="/" id="brand">
       <svg class="mark" viewBox="0 0 32 32" aria-hidden="true">
@@ -20,20 +20,26 @@
       </svg>
       <span class="brand-name">Folio</span>
     </a>
-    <button class="library-btn" id="library-btn" type="button" aria-expanded="false" aria-controls="drawer">
-      <span>Library</span>
-      <span class="badge" id="library-count">0</span>
-    </button>
+    <div class="top-actions">
+      <div class="lang-switch" id="lang-switch" role="group" aria-label="Language">
+        <button type="button" id="lang-en" data-lang="en" aria-pressed="true">EN</button>
+        <button type="button" id="lang-th" data-lang="th" aria-pressed="false">ไทย</button>
+      </div>
+      <button class="library-btn" id="library-btn" type="button" aria-expanded="false" aria-controls="drawer">
+        <span id="library-label">Library</span>
+        <span class="badge" id="library-count">0</span>
+      </button>
+    </div>
   </header>
 
   <main>
     <section class="stage">
       <div class="hero-copy" id="hero-copy">
-        <h1>Search every page.</h1>
-        <p class="lede">A shared shelf for PDFs. Typed or scanned, English or ภาษาไทย.</p>
+        <h1 id="hero-title">Search every page.</h1>
+        <p class="lede" id="lede">A shared shelf for PDFs. Typed or scanned, English or Thai.</p>
       </div>
       <form class="search" id="search-form" role="search">
-        <label class="sr-only" for="q">Search</label>
+        <label class="sr-only" for="q" id="search-label">Search</label>
         <svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true">
           <circle cx="11" cy="11" r="6.25" fill="none" stroke="currentColor" stroke-width="1.8"/>
           <path d="M16 16.5L20 20.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
@@ -45,11 +51,11 @@
 
       <section class="add-panel" id="add-panel">
         <div class="drop" id="drop" tabindex="0" role="button" aria-controls="file-input">
-          <p class="drop-title">Drop PDFs here</p>
-          <p class="drop-sub">or <span class="text-link">browse your files</span></p>
+          <p class="drop-title" id="drop-title">Drop PDFs here</p>
+          <p class="drop-sub"><span id="drop-or">or</span> <span class="text-link" id="browse-label">browse your files</span></p>
         </div>
         <form class="link-row" id="link-form">
-          <label class="sr-only" for="link-input">Google Drive or OneDrive link</label>
+          <label class="sr-only" for="link-input" id="link-label">Google Drive or OneDrive link</label>
           <input id="link-input" type="url" inputmode="url" placeholder="Paste a public Google Drive or OneDrive link" autocomplete="off" />
           <button type="submit" class="btn btn-line" id="link-btn">Add link</button>
         </form>
@@ -63,8 +69,12 @@
       <section class="results" id="results" hidden>
         <div class="results-bar">
           <p class="results-meta" id="results-meta"></p>
-          <button type="button" class="text-btn" id="results-add">Add documents</button>
+          <div class="results-actions">
+            <button type="button" class="text-btn" id="results-delete" hidden>Delete these files</button>
+            <button type="button" class="text-btn" id="results-add">Add documents</button>
+          </div>
         </div>
+        <p class="index-note" id="index-note" hidden></p>
         <div id="result-list"></div>
         <p class="empty-results" id="empty-results" hidden></p>
       </section>
@@ -86,10 +96,33 @@
       <form class="link-row" id="drawer-link-form">
         <label class="sr-only" for="drawer-link">Google Drive or OneDrive link</label>
         <input id="drawer-link" type="url" inputmode="url" placeholder="Drive or OneDrive link" autocomplete="off" />
-        <button type="submit" class="btn btn-line">Add</button>
+        <button type="submit" class="btn btn-line" id="drawer-link-btn">Add</button>
       </form>
     </div>
+    <div class="drawer-tools" id="drawer-tools" hidden>
+      <label class="sr-only" for="file-filter">Filter files by name</label>
+      <input id="file-filter" type="search" placeholder="Filter by name" autocomplete="off" />
+      <div class="select-row">
+        <label class="check-label" for="select-all">
+          <input id="select-all" type="checkbox" />
+          <span id="select-all-label">Select all</span>
+        </label>
+        <button type="button" class="text-btn" id="clear-selection">Clear</button>
+        <button type="button" class="text-btn danger-text" id="delete-matching" hidden>Delete all matching</button>
+      </div>
+    </div>
     <div class="drawer-body" id="drawer-body"></div>
+    <div class="bulk-bar" id="bulk-bar" hidden>
+      <p id="bulk-label">None selected</p>
+      <button type="button" class="btn btn-danger" id="bulk-delete">Delete</button>
+    </div>
+    <div class="confirm-panel" id="confirm-panel" hidden role="dialog" aria-labelledby="confirm-text">
+      <p id="confirm-text"></p>
+      <div class="confirm-actions">
+        <button type="button" class="btn btn-danger" id="confirm-yes">Delete</button>
+        <button type="button" class="btn btn-line" id="confirm-no">Cancel</button>
+      </div>
+    </div>
     <p class="drawer-foot" id="persist-note">Stored on this server only.</p>
   </aside>
 

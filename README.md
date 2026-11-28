@@ -158,6 +158,14 @@ Do not put the token in the Dockerfile or the README. Spaces secrets are the onl
 
 Indexing status is per file: queued, downloading, reading text, OCR (with the page number), indexing, ready, or failed. OCR runs in the background. Search only returns files that are ready.
 
+## Removing files
+
+The header switches the interface between English and Thai. The choice is remembered in the browser. If you have not chosen yet, Folio follows the browser language when it is English or Thai, and uses English otherwise.
+
+Open Library. Each file has a Delete button. Check the boxes to select several, then Delete N files asks once and removes the whole batch. Filter by name, then Delete all matching, to clear every file whose name contains that text. Search results have Delete file on each card, and Delete these files for every file in the current results.
+
+A batch is one request. Files, page text, and the stored PDFs are removed together, and the optional dataset sync runs once for that batch. A file that is still being read is cancelled and is not put back when the worker finishes.
+
 ## Tests
 
 ```bash

@@ -97,7 +97,14 @@ def _ensure_ocr() -> None:
         )
 
 
-def index_pdf(db: Database, settings: Settings, file_id: str) -> None:
+def index_pdf(db: Database, settings: Settings, file_id: str, stop=None) -> None:
+    def halted() -> bool:
+        if stop is not None and stop():
+            return True
+        return db.get_file(file_id) is None
+
+    if halted():
+        return
     row = db.get_file(file_id)
     if row is None:
         return
@@ -144,6 +151,8 @@ def index_pdf(db: Database, settings: Settings, file_id: str) -> None:
     ocr_ready = False
     try:
         for index in range(count):
+            if halted():
+                return
             try:
                 raw = reader.pages[index].extract_text() or ""
             except Exception:
@@ -178,8 +187,13 @@ def index_pdf(db: Database, settings: Settings, file_id: str) -> None:
         if document is not None:
             _close(document)
 
+    if halted():
+        log.info("stopped indexing %s before publish", file_id)
+        return
     db.update_file(file_id, status="indexing", progress=96, detail="Indexing")
-    db.replace_pages(file_id, pages)
+    if not db.replace_pages(file_id, pages):
+        log.info("skipped publish for deleted file %s", file_id)
+        return
     ocr_pages = sum(1 for _, method, _ in pages if method == "ocr")
     detail = f"{count} page{'s' if count != 1 else ''} indexed"
     if ocr_pages:

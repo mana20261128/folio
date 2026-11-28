@@ -188,9 +188,16 @@ class Database:
             ).fetchone()
             return int(row["n"])
 
-    def replace_pages(self, file_id: str, pages: list[tuple[int, str, str]]) -> None:
-        """Replace page rows and the trigram index for one file."""
+    def replace_pages(self, file_id: str, pages: list[tuple[int, str, str]]) -> bool:
+        """Replace page rows and the trigram index for one file.
+
+        Returns False when the file was deleted, so a worker that is still
+        reading cannot publish pages for a file that has left the library.
+        """
         with self.connect() as conn:
+            exists = conn.execute("SELECT 1 FROM files WHERE id = ?", (file_id,)).fetchone()
+            if exists is None:
+                return False
             conn.execute("DELETE FROM pages_fts WHERE file_id = ?", (file_id,))
             conn.execute("DELETE FROM pages WHERE file_id = ?", (file_id,))
             for page_num, method, text in pages:
@@ -209,6 +216,7 @@ class Database:
                         """,
                         (file_id, page_num, method, text),
                     )
+        return True
 
     def page_summaries(self, file_id: str) -> list[sqlite3.Row]:
         with self.connect() as conn:

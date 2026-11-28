@@ -7,6 +7,7 @@ import sqlite3
 import time
 
 from app.db import Database
+from app.status import indexing_note
 from app.textutil import find_spans, normalize_text, score_text, snippet_html, tokenize_query
 
 _PDF_SUFFIX = re.compile(r"\.pdf$", re.IGNORECASE)
@@ -81,6 +82,11 @@ def search_library(db: Database, query: str, limit: int = 20) -> dict:
                 "SELECT id, filename, page_count FROM files WHERE status = 'ready'"
             )
         }
+        indexing = int(
+            conn.execute(
+                "SELECT COUNT(*) AS n FROM files WHERE status NOT IN ('ready', 'error')"
+            ).fetchone()["n"]
+        )
         rows = _rows_for(conn, terms) if ready else []
 
     results: list[dict] = []
@@ -142,5 +148,7 @@ def search_library(db: Database, query: str, limit: int = 20) -> dict:
         "total": len(results),
         "limit": limit,
         "took_ms": took_ms,
+        "indexing": indexing,
+        "note": indexing_note(indexing),
         "results": results[:limit],
     }

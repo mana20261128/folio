@@ -20,6 +20,7 @@ from app.ingest import hash_file, is_pdf, tesseract_languages
 from app.jobs import JobRunner
 from app.links import LinkError, parse_share_link
 from app.search import search_library
+from app.status import summarize
 from app.sync import DatasetSync
 from app.textutil import safe_filename
 
@@ -66,6 +67,12 @@ def public_file(row) -> dict:
 
 class LinkIn(BaseModel):
     url: str
+
+
+class BulkDeleteIn(BaseModel):
+    ids: list[str] | None = None
+    all: bool = False
+    filename: str | None = None
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -128,7 +135,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/files")
     def list_files():
-        return {"files": [public_file(row) for row in db.list_files()]}
+        rows = db.list_files()
+        return {"files": [public_file(row) for row in rows], "summary": summarize(rows)}
 
     @app.get("/api/files/{file_id}")
     def file_detail(file_id: str):
@@ -165,15 +173,82 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             content_disposition_type="inline",
         )
 
-    @app.delete("/api/files/{file_id}")
-    def remove_file(file_id: str):
+    def unlink_stored_pdf(file_id: str) -> None:
+        path = settings.pdf_dir / f"{file_id}.pdf"
+        path.unlink(missing_ok=True)
+        path.with_suffix(".pdf.part").unlink(missing_ok=True)
+
+    def remove_ids(file_ids: list[str]) -> dict:
+        """Drop files, their pages, and the PDFs. Schedules one sync for the batch."""
+        deleted: list[dict] = []
+        missing: list[str] = []
+        seen: set[str] = set()
+        real_ids: list[str] = []
+        for file_id in file_ids:
+            if file_id in seen:
+                continue
+            seen.add(file_id)
+            if not _ID.fullmatch(file_id or ""):
+                missing.append(file_id)
+                continue
+            real_ids.append(file_id)
+        if real_ids:
+            jobs.cancel(real_ids)
+        for file_id in real_ids:
+            row = db.get_file(file_id)
+            if row is None:
+                missing.append(file_id)
+                continue
+            db.delete_file(file_id)
+            unlink_stored_pdf(file_id)
+            deleted.append({"id": file_id, "filename": row["filename"]})
+        if deleted:
+            syncer.schedule()
+        return {"deleted": deleted, "missing": missing}
+
+    @app.post("/api/files/delete")
+    def bulk_delete(body: BulkDeleteIn):
+        if body.ids is not None:
+            if len(body.ids) > 500:
+                raise HTTPException(400, "Delete fewer files at a time")
+            return remove_ids(body.ids)
+        if body.all:
+            return remove_ids([row["id"] for row in db.list_files()])
+        needle = (body.filename or "").strip().lower()
+        if needle:
+            matched = [
+                row["id"]
+                for row in db.list_files()
+                if needle in (row["filename"] or "").lower()
+            ]
+            return remove_ids(matched)
+        raise HTTPException(400, "Choose files to delete")
+
+    @app.post("/api/files/{file_id}/retry")
+    def retry_file(file_id: str):
         _check_id(file_id)
         row = db.get_file(file_id)
         if row is None:
             raise HTTPException(404, "File not found")
-        db.delete_file(file_id)
-        (settings.pdf_dir / f"{file_id}.pdf").unlink(missing_ok=True)
-        syncer.schedule()
+        if row["status"] != "error":
+            raise HTTPException(409, "Only a failed file can be retried")
+        path = settings.pdf_dir / f"{file_id}.pdf"
+        if path.exists():
+            status, detail = "queued", "Queued"
+        elif row["source_url"]:
+            status, detail = "downloading", "Downloading"
+        else:
+            raise HTTPException(400, "The PDF is gone. Add it again.")
+        db.update_file(file_id, status=status, progress=2, detail=detail, error=None)
+        jobs.enqueue(file_id)
+        return public_file(db.get_file(file_id))
+
+    @app.delete("/api/files/{file_id}")
+    def remove_file(file_id: str):
+        _check_id(file_id)
+        result = remove_ids([file_id])
+        if not result["deleted"]:
+            raise HTTPException(404, "File not found")
         return Response(status_code=204)
 
     @app.get("/api/search")
