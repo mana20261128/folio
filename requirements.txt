@@ -7,3 +7,4 @@ pytesseract==0.3.13
 Pillow==13.0.0
 requests==2.34.2
 huggingface_hub==2.5.0
+argon2-cffi==25.1.0

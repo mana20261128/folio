@@ -253,6 +253,8 @@ class JobRunner:
                 detail=f"Downloading {index} of {len(remotes)}",
                 source=provider,
                 source_url=source_url,
+                group_id=(row["group_id"] if "group_id" in row.keys() and row["group_id"] else "other"),
+                owner_id=(row["owner_id"] if "owner_id" in row.keys() else None),
             )
             path = self._path(child_id)
             try:

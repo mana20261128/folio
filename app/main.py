@@ -9,7 +9,7 @@ import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -17,8 +17,10 @@ from pydantic import BaseModel
 from app import __version__
 from app.config import Settings
 from app.db import Database
+from app.identity import CSRF_COOKIE, mount_identity
 from app.ingest import hash_file, is_pdf, tesseract_languages
 from app.jobs import JobRunner
+from app.mailer import Mailer
 from app.links import LinkError, parse_share_link
 from app.search import search_library
 from app.status import summarize
@@ -83,6 +85,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     db = Database(settings.db_path)
     syncer = DatasetSync(settings, db)
     jobs = JobRunner(db, settings, syncer)
+    mailer = Mailer(settings)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -107,6 +110,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.db = db
     app.state.jobs = jobs
     app.state.syncer = syncer
+    app.state.mailer = mailer
+    mount_identity(app, settings, db, mailer)
+
+    @app.middleware("http")
+    async def csrf_guard(request, call_next):
+        if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+            cookie = request.cookies.get(CSRF_COOKIE)
+            header = request.headers.get("x-csrf-token")
+            if not cookie or not header or header != cookie:
+                return JSONResponse({"detail": "Refresh the page and try again"}, status_code=403)
+        return await call_next(request)
 
     @app.middleware("http")
     async def security_headers(request, call_next):
@@ -140,18 +154,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         }
 
     @app.get("/api/files")
-    def list_files():
+    def list_files(request: Request):
+        user = app.state.session_user(request)
         rows = db.list_files()
-        return {"files": [present(row) for row in rows], "summary": summarize(rows)}
+        return {"files": [present(row, user) for row in rows], "summary": summarize(rows)}
 
     @app.get("/api/files/{file_id}")
-    def file_detail(file_id: str):
+    def file_detail(file_id: str, request: Request):
         _check_id(file_id)
         row = db.get_file(file_id)
         if row is None:
             raise HTTPException(404, "File not found")
+        user = app.state.session_user(request)
         pages = db.page_summaries(file_id)
-        payload = present(row)
+        payload = present(row, user)
         payload["pages"] = [
             {
                 "page": item["page_num"],
@@ -207,9 +223,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             content_disposition_type="inline",
         )
 
-    def present(row) -> dict:
+    def present(row, user=None) -> dict:
         data = public_file(row)
+        keys = set(row.keys())
         data["thumb"] = (settings.thumbs_dir / f"{row['id']}.jpg").is_file()
+        data["group_id"] = row["group_id"] if "group_id" in keys and row["group_id"] else "other"
+        data["owner_id"] = row["owner_id"] if "owner_id" in keys else None
+        data["can_delete"] = bool(user and app.state.can_delete(user, row))
+        data["view_count"] = int(row["view_count"]) if "view_count" in keys and row["view_count"] is not None else 0
         return data
 
     def unlink_stored_pdf(file_id: str) -> None:
@@ -219,7 +240,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         (settings.thumbs_dir / f"{file_id}.jpg").unlink(missing_ok=True)
         shutil.rmtree(settings.page_cache_dir / file_id, ignore_errors=True)
 
-    def remove_ids(file_ids: list[str]) -> dict:
+    def remove_ids(file_ids: list[str], user) -> dict:
         """Drop files, their pages, and the PDFs. Schedules one sync for the batch."""
         deleted: list[dict] = []
         missing: list[str] = []
@@ -240,6 +261,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if row is None:
                 missing.append(file_id)
                 continue
+            if not app.state.can_delete(user, row):
+                raise HTTPException(403, "You can only delete your own files")
             db.delete_file(file_id)
             unlink_stored_pdf(file_id)
             deleted.append({"id": file_id, "filename": row["filename"]})
@@ -248,13 +271,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"deleted": deleted, "missing": missing}
 
     @app.post("/api/files/delete")
-    def bulk_delete(body: BulkDeleteIn):
+    def bulk_delete(body: BulkDeleteIn, request: Request):
+        actor = app.state.session_user(request)
+        if actor is None:
+            raise HTTPException(401, "Sign in to continue")
         if body.ids is not None:
             if len(body.ids) > 500:
                 raise HTTPException(400, "Delete fewer files at a time")
-            return remove_ids(body.ids)
+            return remove_ids(body.ids, actor)
         if body.all:
-            return remove_ids([row["id"] for row in db.list_files()])
+            return remove_ids([row["id"] for row in db.list_files()], actor)
         needle = (body.filename or "").strip().lower()
         if needle:
             matched = [
@@ -262,15 +288,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 for row in db.list_files()
                 if needle in (row["filename"] or "").lower()
             ]
-            return remove_ids(matched)
+            return remove_ids(matched, actor)
         raise HTTPException(400, "Choose files to delete")
 
     @app.post("/api/files/{file_id}/retry")
-    def retry_file(file_id: str):
+    def retry_file(file_id: str, request: Request):
         _check_id(file_id)
+        actor = app.state.session_user(request)
         row = db.get_file(file_id)
         if row is None:
             raise HTTPException(404, "File not found")
+        if actor is None or (actor["role"] != "admin" and row["owner_id"] != actor["id"]):
+            raise HTTPException(403, "You can only delete your own files")
         if row["status"] != "error":
             raise HTTPException(409, "Only a failed file can be retried")
         path = settings.pdf_dir / f"{file_id}.pdf"
@@ -282,12 +311,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(400, "The PDF is gone. Add it again.")
         db.update_file(file_id, status=status, progress=2, detail=detail, error=None)
         jobs.enqueue(file_id)
-        return present(db.get_file(file_id))
+        return present(db.get_file(file_id), actor)
 
     @app.delete("/api/files/{file_id}")
-    def remove_file(file_id: str):
+    def remove_file(file_id: str, request: Request):
         _check_id(file_id)
-        result = remove_ids([file_id])
+        actor = app.state.session_user(request)
+        if actor is None:
+            raise HTTPException(401, "Sign in to continue")
+        result = remove_ids([file_id], actor)
         if not result["deleted"]:
             raise HTTPException(404, "File not found")
         return Response(status_code=204)
@@ -299,7 +331,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
 
-    async def accept_upload(upload: UploadFile) -> dict:
+    async def accept_upload(upload: UploadFile, user, group_id: str | None = None) -> dict:
         if db.count_active() >= settings.max_files:
             raise HTTPException(
                 413,
@@ -337,6 +369,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 return payload
             if db.total_bytes() + size > settings.max_total_bytes:
                 raise HTTPException(413, "The library is full. Delete a file and try again.")
+            chosen = group_id or "other"
+            if db.get_group(chosen) is None:
+                raise HTTPException(400, "Choose a group")
             db.insert_file(
                 id=file_id,
                 filename=safe_filename(upload.filename or "document.pdf"),
@@ -346,23 +381,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 progress=4,
                 detail="Queued",
                 source="upload",
+                group_id=chosen,
+                owner_id=user["id"],
             )
         except Exception:
             path.unlink(missing_ok=True)
             raise
         jobs.enqueue(file_id)
         saved = db.get_file(file_id)
-        return present(saved)
+        return present(saved, user)
 
     @app.post("/api/upload")
-    async def upload(files: list[UploadFile] = File(...)):
+    async def upload(request: Request, files: list[UploadFile] = File(...), group_id: str | None = None):
+        user = app.state.require_verified(request)
         if not files:
             raise HTTPException(400, "Choose a PDF to add")
         added = []
         errors = []
         for item in files:
             try:
-                added.append(await accept_upload(item))
+                added.append(await accept_upload(item, user, group_id))
             except HTTPException as exc:
                 errors.append({"filename": item.filename or "file", "error": _message(exc)})
         return JSONResponse(
@@ -371,7 +409,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
 
     @app.post("/api/links")
-    def add_link(body: LinkIn):
+    def add_link(body: LinkIn, request: Request):
+        user = app.state.require_verified(request)
         try:
             share = parse_share_link(body.url)
         except LinkError as exc:
@@ -388,9 +427,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             detail="Listing shared folder" if share.kind == "folder" else "Downloading",
             source=share.source_name,
             source_url=share.original_url,
+            group_id="other",
+            owner_id=user["id"],
         )
         jobs.enqueue(file_id)
-        return {"added": [present(db.get_file(file_id))], "errors": []}
+        return {"added": [present(db.get_file(file_id), user)], "errors": []}
 
     @app.get("/")
     def index():

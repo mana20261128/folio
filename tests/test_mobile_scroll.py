@@ -106,7 +106,12 @@ def app_url(tmp_path_factory):
     import uvicorn
 
     root = tmp_path_factory.mktemp("mobile")
-    settings = Settings(data_dir=root / "data", hf_token="", dataset_repo="")
+    settings = Settings(
+        data_dir=root / "data",
+        hf_token="",
+        dataset_repo="",
+        admin_emails="shot@folio.test",
+    )
     _seed(settings)
     app = create_app(settings)
     port = _free_port()
@@ -198,9 +203,11 @@ def _contexts(playwright, browser_name: str):
             if name in devices:
                 wanted.append((name, dict(devices[name])))
                 break
+        else:
+            pytest.fail("Playwright is missing an Android phone descriptor")
         wanted.append((
             "desktop",
-            {"viewport": {"width": 1440, "height": 900}, "has_touch": False, "is_mobile": False},
+            {"viewport": {"width": 1280, "height": 800}, "has_touch": False, "is_mobile": False},
         ))
     return wanted
 
@@ -285,8 +292,8 @@ def _scroll_viewer_to(page, number: int) -> None:
 
 def _check_page_indicator(page, base: str, shots: Path | None) -> None:
     _open(page, base + "/?lang=en&motion=0#library")
-    card = page.locator("#library-grid .cover-card", has_text="Grade_5_band")
-    button = card.locator("button", has_text="Open")
+    card = page.locator("#library-grid .doc-row", has_text="Grade_5_band")
+    button = card.locator(".pill-btn")
     button.evaluate("el => el.scrollIntoView({ block: 'center' })")
     button.click()
     page.wait_for_function(
@@ -318,8 +325,8 @@ def _check_page_indicator(page, base: str, shots: Path | None) -> None:
 
 def _open_viewer_and_check(page, base: str, shots: Path) -> None:
     _open(page, base + "/?lang=en&motion=0#library")
-    card = page.locator("#library-grid .cover-card", has_text="multi-page-notes.pdf")
-    button = card.locator("button", has_text="Open")
+    card = page.locator("#library-grid .doc-row", has_text="multi-page-notes.pdf")
+    button = card.locator(".pill-btn")
     button.evaluate("el => el.scrollIntoView({ block: 'center' })")
     button.click()
     page.wait_for_function(
@@ -369,6 +376,81 @@ def _open_viewer_and_check(page, base: str, shots: Path) -> None:
     page.wait_for_selector("#viewer", state="hidden")
 
 
+def _shoot_app(page, base: str, prefix: str) -> None:
+    SHOTS.mkdir(parents=True, exist_ok=True)
+    page.evaluate(
+        """async () => {
+          const me = await fetch('/api/auth/me').then((res) => res.json());
+          if (me.user) return;
+          const signup = await fetch('/api/auth/signup', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email: 'shot@folio.test', password: 'password-123', display_name: 'Shot' }),
+          }).then((res) => res.json());
+          if (signup.dev_link) {
+            const token = new URL(signup.dev_link).searchParams.get('verify');
+            await fetch('/api/auth/verify', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ token }),
+            });
+          }
+          await fetch('/api/auth/login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email: 'shot@folio.test', password: 'password-123' }),
+          });
+        }"""
+    )
+    for lang, tag in (("en", ""), ("th", "_th")):
+        _open(page, base + f"/?lang={lang}&motion=0")
+        page.screenshot(path=str(SHOTS / f"{prefix}{tag}_home.png"))
+        _open(page, base + f"/?lang={lang}&motion=0#library")
+        page.wait_for_selector("#screen-library.is-on .doc-row")
+        page.screenshot(path=str(SHOTS / f"{prefix}{tag}_groups.png"))
+        page.locator("#library-grid .pill-btn").first.click()
+        page.wait_for_selector("#viewer:not([hidden]) img")
+        page.screenshot(path=str(SHOTS / f"{prefix}{tag}_viewer.png"))
+        page.locator("#viewer-close").click()
+        page.wait_for_selector("#viewer", state="hidden")
+        _open(page, base + f"/?lang={lang}&motion=0#upload")
+        page.wait_for_selector("#screen-account.is-on")
+        page.screenshot(path=str(SHOTS / f"{prefix}{tag}_account.png"))
+        if lang == "en":
+            page.evaluate("async () => { await fetch('/api/auth/logout', { method: 'POST' }); }")
+            page.reload(wait_until="networkidle")
+            page.wait_for_selector("#show-signup")
+            page.locator("#show-signup").click()
+            page.screenshot(path=str(SHOTS / f"{prefix}_signup.png"))
+            _open(page, base + "/?lang=th&motion=0#upload")
+            page.locator("#show-signup").click()
+            page.screenshot(path=str(SHOTS / f"{prefix}_th_signup.png"))
+            page.evaluate(
+                """async () => {
+                  await fetch('/api/auth/login', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ email: 'shot@folio.test', password: 'password-123' }),
+                  });
+                }"""
+            )
+        _open(page, base + f"/?lang={lang}&motion=0#account")
+        page.wait_for_selector("#admin-panel:not([hidden])")
+        page.locator("#admin-tab-users").click()
+        page.locator("#admin-users .admin-row").first.wait_for()
+        page.locator("#admin-users-title").evaluate("el => el.scrollIntoView({ block: 'start' })")
+        page.screenshot(path=str(SHOTS / f"{prefix}{tag}_admin_users.png"))
+        page.locator("#admin-tab-logs").click()
+        page.locator("#admin-logs .badge").first.wait_for()
+        page.locator("#admin-logs-title").evaluate("el => el.scrollIntoView({ block: 'start' })")
+        page.screenshot(path=str(SHOTS / f"{prefix}{tag}_admin_logs.png"))
+        page.locator("#admin-tab-stats").click()
+        page.wait_for_selector("#admin-panel-stats:not([hidden]) .chart")
+        page.locator("#admin-stats-title").evaluate("el => el.scrollIntoView({ block: 'start' })")
+        page.screenshot(path=str(SHOTS / f"{prefix}{tag}_admin_stats.png"))
+        _assert_no_overflow(page, prefix + " " + lang)
+
+
 def test_mobile_pages_do_not_overflow_and_library_scrolls(app_url, playwright_browsers):
     playwright, browsers = playwright_browsers
     views = {
@@ -389,19 +471,19 @@ def test_mobile_pages_do_not_overflow_and_library_scrolls(app_url, playwright_br
                 for view, path in views.items():
                     _open(page, app_url + path)
                     if view.startswith("library"):
-                        page.wait_for_selector("#library-grid .cover-name")
+                        page.wait_for_selector("#library-grid .doc-title")
                     elif view == "upload":
-                        page.wait_for_selector("#upload-card:not([hidden])")
+                        page.wait_for_selector("#screen-account.is-on #login-form")
                     else:
                         page.wait_for_selector("#screen-search.is-on")
                     _assert_no_overflow(page, f"{engine} {name} {view}")
                 _open(page, app_url + "/?lang=en&motion=0#library")
-                page.wait_for_selector("#carousel .cover-card")
+                page.wait_for_selector("#library-grid .doc-row")
                 tall = page.evaluate("() => document.documentElement.scrollHeight > window.innerHeight + 240")
                 assert tall, f"{engine} {name} library is not tall enough to scroll"
-                box = page.locator("#carousel").bounding_box()
+                box = page.locator("#library-grid").bounding_box()
                 assert box is not None
-                touch_action = page.eval_on_selector("#carousel", "el => getComputedStyle(el).touchAction")
+                touch_action = page.eval_on_selector("#hero-track", "el => getComputedStyle(el).touchAction")
                 assert "pan-y" in touch_action or touch_action == "auto", touch_action
                 before = page.evaluate("() => window.scrollY")
                 after = _scroll_window(
@@ -415,11 +497,36 @@ def test_mobile_pages_do_not_overflow_and_library_scrolls(app_url, playwright_br
                 names = page.locator(".cover-name").all_inner_texts()
                 assert any("Grade_5_band" in item for item in names)
                 assert any("Annotated_Sheet_Music" in item for item in names)
-                for card in page.locator("#library-grid .cover-card").all()[:4]:
+                for card in page.locator("#library-grid .doc-row").all()[:4]:
                     card_box = card.bounding_box()
                     title = card.locator(".cover-name").bounding_box()
                     assert card_box and title
                     assert title["x"] + title["width"] <= card_box["x"] + card_box["width"] + 1
+                if engine == "webkit" and name == "iPad (gen 7)":
+                    SHOTS.mkdir(parents=True, exist_ok=True)
+                    _open(page, app_url + "/?lang=en&motion=0")
+                    dock = page.locator("#dock").bounding_box()
+                    assert dock is not None and dock["width"] <= 490
+                    assert dock["y"] > page.viewport_size["height"] * 0.7
+                    page.screenshot(path=str(SHOTS / "ipad_home.png"))
+                    _assert_no_overflow(page, "iPad home")
+                if name == "desktop":
+                    _open(page, app_url + "/?lang=en&motion=0")
+                    layout = page.evaluate(
+                        """() => {
+                          const hero = document.querySelector('.hero-banner').getBoundingClientRect();
+                          const shell = document.querySelector('.shell').getBoundingClientRect();
+                          const dock = document.querySelector('#dock').getBoundingClientRect();
+                          const slide = document.querySelector('.hero-slide').getBoundingClientRect();
+                          return { hero: hero.width, shell: shell.width, dockTop: dock.top, slide: slide.height };
+                        }"""
+                    )
+                    assert layout["hero"] >= layout["shell"] - 2, layout
+                    assert layout["dockTop"] < 40, layout
+                    assert layout["slide"] <= 322, layout
+                if (engine == "webkit" and name == "iPhone 13") or (engine == "chromium" and name in {"desktop", "Pixel 7"}):
+                    prefix = "webkit_iphone13" if name == "iPhone 13" else "pixel" if name == "Pixel 7" else "desktop"
+                    _shoot_app(page, app_url, prefix)
                 if engine == "webkit" and name in {"iPhone 13", "iPhone SE (3rd gen)"}:
                     SHOTS.mkdir(parents=True, exist_ok=True)
                     _check_page_indicator(page, app_url, SHOTS if name == "iPhone 13" else None)

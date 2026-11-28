@@ -43,6 +43,24 @@ The rendered first page stays on the card until the text has been read. On start
 
 Opening a file does not rely on the phone's PDF viewer. Folio renders each page to a cached WebP and scrolls those images, jumping to the page that matched a search. The original file stays one tap away. Page images are cached on disk only and are not uploaded with the library.
 
+## Accounts
+
+Visitors can search and open documents. Members sign up, verify their email, then add files into a group and delete only their own. Admins also manage people, groups, the sign-in log, and view counts. The built-in group Other / อื่นๆ cannot be deleted; removing another group moves its files there. Users, groups, the log, and the counts live in `library.db`, so the same dataset sync keeps them.
+
+| Variable | Purpose |
+| --- | --- |
+| `ADMIN_EMAILS` | Comma-separated addresses that become admins after they verify |
+| `GAS_MAIL_URL` | Google Apps Script relay. A full URL such as `https://script.google.com/macros/s/XXX/exec?key=SECRET`. Tried first |
+| `BREVO_API_KEY` | Brevo, used only when the relay URL is unset. Brevo's IP allowlist blocks Render, so leave this empty there |
+| `RESEND_API_KEY` | Resend, used when the relay and Brevo are unset |
+| `EMAIL_FROM` | From address for Brevo and Resend |
+| `EMAIL_FROM_NAME` | From name, also sent to the relay as `name` |
+| `PUBLIC_BASE_URL` | Links in email. Defaults to `https://folio-vtav.onrender.com` |
+
+Folio posts JSON to `GAS_MAIL_URL` with `Content-Type: text/plain;charset=utf-8` and follows the Apps Script redirect. The relay succeeds only when the body is `ok`. Failures are logged with the key stripped from the URL. The same address cannot be mailed again for 60 seconds, and the relay stops after 100 messages in a UTC day (Gmail's rough daily limit) with a short message on screen.
+
+If no provider is set, Folio still runs: the verification or reset link is logged and shown on screen, and an admin can mark the account verified.
+
 ## Limits
 
 These protect a free host. Change them with environment variables if you need to.

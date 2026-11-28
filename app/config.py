@@ -26,6 +26,13 @@ class Settings:
     ocr_scale: float = 3.0
     hf_token: str = ""
     dataset_repo: str = ""
+    admin_emails: str = ""
+    gas_mail_url: str = ""
+    brevo_api_key: str = ""
+    resend_api_key: str = ""
+    email_from: str = "folio@localhost"
+    email_from_name: str = "Folio"
+    public_base_url: str = "https://folio-vtav.onrender.com"
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -42,7 +49,21 @@ class Settings:
             ocr_scale=float(scale) if scale else 3.0,
             hf_token=os.environ.get("HF_TOKEN", "").strip(),
             dataset_repo=os.environ.get("DATASET_REPO", "").strip(),
+            admin_emails=os.environ.get("ADMIN_EMAILS", "").strip(),
+            gas_mail_url=os.environ.get("GAS_MAIL_URL", "").strip(),
+            brevo_api_key=os.environ.get("BREVO_API_KEY", "").strip(),
+            resend_api_key=os.environ.get("RESEND_API_KEY", "").strip(),
+            email_from=os.environ.get("EMAIL_FROM", "folio@localhost").strip() or "folio@localhost",
+            email_from_name=os.environ.get("EMAIL_FROM_NAME", "Folio").strip() or "Folio",
+            public_base_url=os.environ.get("PUBLIC_BASE_URL", "https://folio-vtav.onrender.com").strip().rstrip("/"),
         )
+
+    def admin_email_set(self) -> set[str]:
+        return {part.strip().lower() for part in self.admin_emails.split(",") if part.strip()}
+
+    @property
+    def cookie_secure(self) -> bool:
+        return self.public_base_url.startswith("https://")
 
     @property
     def pdf_dir(self) -> Path:

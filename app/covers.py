@@ -119,15 +119,15 @@ _PALETTES = {
     "travel": _palette("travel", *_LABELS["travel"], ("#F6E4D8", "#F8F3EE", "#E8C3AE", "#C4785A", "#2C2420", "#6E5348")),
     "nature": _palette("nature", *_LABELS["nature"], ("#E4F0E3", "#F6F7F2", "#C9DEB8", "#3F6B4E", "#1C2A22", "#3E5A46")),
     "government": _palette("government", *_LABELS["government"], ("#E6E4F1", "#F6F5F8", "#D4CDE6", "#4C4670", "#241F33", "#4A4568")),
-    "abstract": _palette("abstract", *_LABELS["abstract"], ("#F3E4E1", "#F8F6F4", "#E7CFC8", "#B57B72", "#2C2422", "#7A554E")),
+    "abstract": _palette("abstract", *_LABELS["abstract"], ("#E7F6EA", "#F4FBF6", "#B2E7D5", "#F6694E", "#3F5C40", "#3F5C40")),
 }
 _ABSTRACT = (
     _PALETTES["abstract"],
-    _palette("abstract", *_LABELS["abstract"], ("#E7EEF6", "#F7F6F4", "#D3DEEE", "#5E7594", "#22262C", "#4C5C72")),
-    _palette("abstract", *_LABELS["abstract"], ("#F6E8F0", "#F8F6F4", "#E8D0DE", "#A15E84", "#2C2228", "#7A4A64")),
-    _palette("abstract", *_LABELS["abstract"], ("#E8F0E8", "#F6F7F3", "#D0E2CC", "#4E7A58", "#1E2A22", "#3E5C46")),
-    _palette("abstract", *_LABELS["abstract"], ("#F6EFE4", "#F8F6F2", "#EAD8BC", "#A07A42", "#2C261C", "#6E5834")),
-    _palette("abstract", *_LABELS["abstract"], ("#E8EEF2", "#F4F6F7", "#D0DEE6", "#4E6E80", "#1C262C", "#3E5664")),
+    _palette("abstract", *_LABELS["abstract"], ("#E5F4E4", "#F7FBF4", "#ADEA83", "#3F5C40", "#3F5C40", "#3F5C40")),
+    _palette("abstract", *_LABELS["abstract"], ("#FDE7E1", "#FFF6F3", "#F7C2B6", "#F6694E", "#3F5C40", "#8A3B2C")),
+    _palette("abstract", *_LABELS["abstract"], ("#E7F6F2", "#F4FBFA", "#B2E7D5", "#3F5C40", "#244028", "#3F5C40")),
+    _palette("abstract", *_LABELS["abstract"], ("#F4FBE8", "#FBFFF6", "#ADEA83", "#F6694E", "#3F5C40", "#3F5C40")),
+    _palette("abstract", *_LABELS["abstract"], ("#E8F3EA", "#F8FCF8", "#C9E8CF", "#3F5C40", "#3F5C40", "#2C4630")),
 )
 
 _PATH = 2
