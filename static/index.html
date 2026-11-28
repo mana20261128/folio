@@ -127,12 +127,12 @@
   <div class="viewer" id="viewer" hidden>
     <div class="viewer-card" role="dialog" aria-modal="true" aria-labelledby="viewer-name">
       <header class="viewer-bar">
-        <button type="button" class="text-btn" id="viewer-close">Close</button>
-        <div>
+        <button type="button" class="text-btn viewer-action" id="viewer-close">Close</button>
+        <div class="viewer-heading">
           <p class="viewer-name" id="viewer-name"></p>
           <p class="viewer-page" id="viewer-page"></p>
         </div>
-        <a class="text-btn" id="viewer-open" target="_blank" rel="noopener">Open PDF</a>
+        <a class="text-btn viewer-action" id="viewer-open" target="_blank" rel="noopener">Open PDF</a>
       </header>
       <div class="viewer-pages" id="viewer-pages" tabindex="0" aria-label="PDF page"></div>
     </div>

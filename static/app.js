@@ -667,6 +667,7 @@ async function retryFile(id) {
 }
 
 let viewerObserver = null;
+let viewerPreload = null;
 let viewerZoom = 1;
 let viewerTotal = 1;
 
@@ -683,18 +684,53 @@ function armPage(page) {
   if (img && !img.getAttribute("src")) img.src = img.dataset.src;
 }
 
+function visiblePageSpan(slot, host) {
+  const pageRect = slot.getBoundingClientRect();
+  const hostRect = host.getBoundingClientRect();
+  const top = Math.max(pageRect.top, hostRect.top);
+  const bottom = Math.min(pageRect.bottom, hostRect.bottom);
+  return Math.max(0, bottom - top);
+}
+
+function syncViewerPage() {
+  const host = $("viewer-pages");
+  if (!host || !host.children.length) return;
+  let best = null;
+  let bestSpan = 0;
+  for (const slot of host.children) {
+    const span = visiblePageSpan(slot, host);
+    if (span > bestSpan) {
+      bestSpan = span;
+      best = slot.dataset.page;
+    }
+  }
+  if (best) setViewerLabel(best);
+}
+
 function watchViewerPages() {
   if (viewerObserver) viewerObserver.disconnect();
+  if (viewerPreload) viewerPreload.disconnect();
   const root = $("viewer-pages");
+  const thresholds = [0, 0.25, 0.5, 0.75, 1];
   viewerObserver = new IntersectionObserver((entries) => {
-    let best = null;
     for (const entry of entries) {
       if (entry.isIntersecting) armPage(entry.target.dataset.page);
-      if (entry.isIntersecting && entry.intersectionRatio >= 0.45) best = entry.target.dataset.page;
     }
-    if (best) setViewerLabel(best);
-  }, { root, rootMargin: "800px 0px", threshold: [0.15, 0.5] });
-  for (const slot of root.children) viewerObserver.observe(slot);
+    syncViewerPage();
+  }, { root, rootMargin: "0px", threshold: thresholds });
+  viewerPreload = new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      if (entry.isIntersecting) armPage(entry.target.dataset.page);
+    }
+  }, { root, rootMargin: "700px 0px", threshold: 0 });
+  for (const slot of root.children) {
+    viewerObserver.observe(slot);
+    viewerPreload.observe(slot);
+  }
+  if (!root.dataset.scrollBound) {
+    root.addEventListener("scroll", syncViewerPage, { passive: true });
+    root.dataset.scrollBound = "1";
+  }
 }
 
 function openViewer(hit) {
@@ -724,12 +760,15 @@ function openViewer(hit) {
       slot.append(img);
       host.append(slot);
     }
-    watchViewerPages();
     for (const number of [page - 1, page, page + 1]) {
       if (number >= 1 && number <= viewerTotal) armPage(number);
     }
     const target = document.getElementById("viewer-page-" + page);
-    if (target) target.scrollIntoView({ block: "start" });
+    if (target && page > 1) target.scrollIntoView({ block: "start" });
+    else host.scrollTop = 0;
+    watchViewerPages();
+    setViewerLabel(page);
+    requestAnimationFrame(syncViewerPage);
     $("viewer-close").focus();
   });
 }
@@ -737,7 +776,9 @@ function openViewer(hit) {
 function closeViewer() {
   withViewTransition(() => {
     if (viewerObserver) viewerObserver.disconnect();
+    if (viewerPreload) viewerPreload.disconnect();
     viewerObserver = null;
+    viewerPreload = null;
     $("viewer").hidden = true;
     $("viewer-pages").replaceChildren();
     $("viewer-pages").style.removeProperty("--page-zoom");

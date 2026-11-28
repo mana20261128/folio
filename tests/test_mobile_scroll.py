@@ -46,25 +46,32 @@ def _seed(settings: Settings) -> None:
     db = Database(settings.db_path)
     db.open()
     db.init()
+    long_pages = [
+        "Page one of the Christmas piano score.",
+        "zebraquartz page two of the annotated score.",
+        "Page three of the Christmas piano score.",
+        "Page four of the Christmas piano score.",
+    ]
     for index, name in enumerate(names):
         file_id = f"{index + 1:032x}"
         pdf = settings.pdf_dir / f"{file_id}.pdf"
-        make_text_pdf(pdf, ["The harbor light keeps the night boats off the stone piers.\n" * 4])
+        page_texts = long_pages if name == LONG_NAMES[0] else ["The harbor light keeps the night boats off the stone piers."]
+        make_text_pdf(pdf, page_texts)
         db.insert_file(
             id=file_id,
             filename=name,
             size_bytes=pdf.stat().st_size,
             sha256=f"{index:064x}",
-            page_count=1,
+            page_count=len(page_texts),
             status="ready",
             progress=100,
-            detail="1 page indexed",
+            detail=f"{len(page_texts)} pages indexed",
             error=None,
             source="upload",
             source_url=None,
             languages="en",
         )
-        db.replace_pages(file_id, [(1, "text", "The harbor light keeps the night boats off the stone piers.")])
+        db.replace_pages(file_id, [(number, "text", text) for number, text in enumerate(page_texts, start=1)])
     multi_id = f"{len(names) + 1:032x}"
     multi_pdf = settings.pdf_dir / f"{multi_id}.pdf"
     make_text_pdf(multi_pdf, [
@@ -231,6 +238,84 @@ def playwright_browsers():
         manager.stop()
 
 
+def _header_metrics(page) -> dict:
+    return page.evaluate(
+        """() => {
+          const name = document.getElementById('viewer-name');
+          const close = document.getElementById('viewer-close');
+          const open = document.getElementById('viewer-open');
+          const bar = document.querySelector('.viewer-bar');
+          const box = (el) => {
+            const rect = el.getBoundingClientRect();
+            return { top: rect.top, bottom: rect.bottom, height: rect.height, left: rect.left, right: rect.right };
+          };
+          return {
+            label: document.getElementById('viewer-page').textContent,
+            whiteSpace: getComputedStyle(name).whiteSpace,
+            name: box(name),
+            close: box(close),
+            open: box(open),
+            barHeight: bar.getBoundingClientRect().height,
+          };
+        }"""
+    )
+
+
+def _assert_compact_header(page, label: str) -> None:
+    metrics = _header_metrics(page)
+    assert metrics["label"] == label, metrics["label"]
+    assert metrics["whiteSpace"] == "nowrap"
+    assert metrics["name"]["height"] < 32, metrics
+    assert metrics["close"]["height"] < 56 and metrics["open"]["height"] < 56, metrics
+    assert abs(metrics["close"]["top"] - metrics["open"]["top"]) < 6, metrics
+    assert metrics["name"]["left"] >= metrics["close"]["right"] - 2, metrics
+    assert metrics["name"]["right"] <= metrics["open"]["left"] + 2, metrics
+    assert metrics["barHeight"] < 88, metrics
+
+
+def _scroll_viewer_to(page, number: int) -> None:
+    page.evaluate(
+        """(number) => {
+          document.getElementById('viewer-page-' + number).scrollIntoView({ block: 'start' });
+        }""",
+        number,
+    )
+    page.wait_for_timeout(250)
+
+
+def _check_page_indicator(page, base: str, shots: Path | None) -> None:
+    _open(page, base + "/?lang=en&motion=0#library")
+    card = page.locator("#library-grid .cover-card", has_text="Grade_5_band")
+    button = card.locator("button", has_text="Open")
+    button.evaluate("el => el.scrollIntoView({ block: 'center' })")
+    button.click()
+    page.wait_for_function(
+        """() => {
+          const img = document.querySelector('#viewer-page-1 img');
+          return img && img.complete && img.naturalWidth > 80;
+        }""",
+        timeout=20000,
+    )
+    page.wait_for_timeout(200)
+    _assert_compact_header(page, "Page 1 of 4")
+    if shots is not None:
+        page.screenshot(path=str(shots / "webkit_iphone13_viewer_page1.png"))
+    _scroll_viewer_to(page, 2)
+    page.wait_for_function("() => document.getElementById('viewer-page').textContent === 'Page 2 of 4'")
+    _assert_compact_header(page, "Page 2 of 4")
+    if shots is not None:
+        page.screenshot(path=str(shots / "webkit_iphone13_viewer_page2.png"))
+    page.locator("#viewer-close").click()
+    page.wait_for_selector("#viewer", state="hidden")
+    _open(page, base + "/?lang=en&motion=0&q=zebraquartz")
+    page.wait_for_selector(".result .snippet")
+    page.locator(".result .snippet", has_text="zebraquartz").click()
+    page.wait_for_selector("#viewer-page-2")
+    page.wait_for_timeout(300)
+    assert page.locator("#viewer-page").inner_text() == "Page 2 of 4"
+    page.locator("#viewer-close").click()
+
+
 def _open_viewer_and_check(page, base: str, shots: Path) -> None:
     _open(page, base + "/?lang=en&motion=0#library")
     card = page.locator("#library-grid .cover-card", has_text="multi-page-notes.pdf")
@@ -335,6 +420,9 @@ def test_mobile_pages_do_not_overflow_and_library_scrolls(app_url, playwright_br
                     title = card.locator(".cover-name").bounding_box()
                     assert card_box and title
                     assert title["x"] + title["width"] <= card_box["x"] + card_box["width"] + 1
+                if engine == "webkit" and name in {"iPhone 13", "iPhone SE (3rd gen)"}:
+                    SHOTS.mkdir(parents=True, exist_ok=True)
+                    _check_page_indicator(page, app_url, SHOTS if name == "iPhone 13" else None)
                 if engine == "webkit" and "CriOS" in name and not shot:
                     SHOTS.mkdir(parents=True, exist_ok=True)
                     page.evaluate("() => window.scrollTo(0, 0)")
