@@ -70,7 +70,7 @@ class Mailer:
                 "provider": "error",
                 "message": "The email could not be sent. Try again in a minute. ส่งอีเมลไม่สำเร็จ ลองใหม่อีกครั้ง",
             }
-        log.warning("No email provider configured. Message for %s: %s", to, text)
+        log.warning("No email provider configured. Message for %s was not sent", to)
         return {"delivered": False, "provider": "log"}
 
     def _guard(self, to: str) -> dict | None:

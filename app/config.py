@@ -33,6 +33,7 @@ class Settings:
     email_from: str = "folio@localhost"
     email_from_name: str = "Folio"
     public_base_url: str = "https://folio-vtav.onrender.com"
+    dev_mode: bool = False
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -56,6 +57,7 @@ class Settings:
             email_from=os.environ.get("EMAIL_FROM", "folio@localhost").strip() or "folio@localhost",
             email_from_name=os.environ.get("EMAIL_FROM_NAME", "Folio").strip() or "Folio",
             public_base_url=os.environ.get("PUBLIC_BASE_URL", "https://folio-vtav.onrender.com").strip().rstrip("/"),
+            dev_mode=os.environ.get("DEV_MODE", "").strip() == "1",
         )
 
     def admin_email_set(self) -> set[str]:

@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 import sqlite3
 import threading
+import time
 from pathlib import Path
 
 from app.config import Settings
@@ -100,6 +101,10 @@ def remote_paths_to_delete(remote_paths: list[str], data_dir: Path) -> list[str]
     return doomed
 
 
+PROMPT_DELAY = 3.0
+SLOW_DELAY = 90.0
+
+
 class DatasetSync:
     def __init__(self, settings: Settings, db: Database):
         self.settings = settings
@@ -108,6 +113,8 @@ class DatasetSync:
         self.last_ok: str | None = None
         self.schedule_count = 0
         self._timer: threading.Timer | None = None
+        self._due: float | None = None
+        self._pending = False
         self._lock = threading.Lock()
 
     @property
@@ -148,17 +155,48 @@ class DatasetSync:
             self.last_error = str(exc)
             log.warning("Dataset restore failed, starting with the local disk: %s", exc)
 
-    def schedule(self) -> None:
-        """Queue one dataset push. Repeated calls share that push."""
+    def schedule(self, soon: bool = True) -> None:
+        """Queue one dataset push.
+
+        ``soon`` is for accounts, passwords, roles, and groups: the push waits
+        a few seconds so a burst still becomes one commit. View counts and
+        sign-in logs pass ``soon=False`` and share a push at most every 90
+        seconds. A prompt request never waits behind that slower timer.
+        """
         with self._lock:
             self.schedule_count += 1
             if not self.enabled:
                 return
+            delay = PROMPT_DELAY if soon else SLOW_DELAY
+            due = time.monotonic() + delay
+            if self._due is not None and self._due <= due:
+                return
             if self._timer is not None:
                 self._timer.cancel()
-            self._timer = threading.Timer(3.0, self._push)
+            self._due = due
+            self._pending = True
+            self._timer = threading.Timer(delay, self._fire)
             self._timer.daemon = True
             self._timer.start()
+
+    def flush(self) -> None:
+        """Push immediately if a sync is waiting. Used on SIGTERM."""
+        with self._lock:
+            if not self._pending:
+                return
+            if self._timer is not None:
+                self._timer.cancel()
+                self._timer = None
+            self._due = None
+            self._pending = False
+        self._push()
+
+    def _fire(self) -> None:
+        with self._lock:
+            self._timer = None
+            self._due = None
+            self._pending = False
+        self._push()
 
     def _push(self) -> None:
         if not self.enabled:

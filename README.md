@@ -56,10 +56,13 @@ Visitors can search and open documents. Members sign up, verify their email, the
 | `EMAIL_FROM` | From address for Brevo and Resend |
 | `EMAIL_FROM_NAME` | From name, also sent to the relay as `name` |
 | `PUBLIC_BASE_URL` | Links in email. Defaults to `https://folio-vtav.onrender.com` |
+| `DEV_MODE` | Set to `1` to include verification links in API responses. Leave unset in production |
 
 Folio posts JSON to `GAS_MAIL_URL` with `Content-Type: text/plain;charset=utf-8` and follows the Apps Script redirect. The relay succeeds only when the body is `ok`. Failures are logged with the key stripped from the URL. The same address cannot be mailed again for 60 seconds, and the relay stops after 100 messages in a UTC day (Gmail's rough daily limit) with a short message on screen.
 
-If no provider is set, Folio still runs: the verification or reset link is logged and shown on screen, and an admin can mark the account verified.
+If no provider is set, Folio still runs. The link is not returned by the API. An admin marks the account verified from the admin panel. Set `DEV_MODE=1` only on a private machine when you need the link in the signup response. Logs keep a shortened token and the user id, never the full secret.
+
+Account, group, password, and role changes are pushed to the dataset within a few seconds. Page views and the sign-in log share a push about every 90 seconds. A waiting push is sent when the process receives SIGTERM.
 
 ## Limits
 

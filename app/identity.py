@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 import time
 import uuid
@@ -17,6 +18,7 @@ from app.db import OTHER_GROUP_ID, Database, utc_now
 from app.mailer import Mailer, email_shell
 from app.passwords import hash_password, new_token, temporary_password, token_hash, verify_password
 
+log = logging.getLogger("folio.identity")
 _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _SLUG = re.compile(r"[^a-z0-9]+")
 SESSION_COOKIE = "folio_session"
@@ -137,8 +139,21 @@ def public_user(row) -> dict:
     }
 
 
+def _redacted(token: str) -> str:
+    if len(token) < 12:
+        return "redacted"
+    return f"{token[:2]}…{token[-2:]}"
+
+
 def mount_identity(app: FastAPI, settings: Settings, db: Database, mailer: Mailer) -> None:
     limiter = RateLimit()
+    syncer = app.state.syncer
+
+    def sync_soon() -> None:
+        syncer.schedule(soon=True)
+
+    def sync_later() -> None:
+        syncer.schedule(soon=False)
 
     def session_user(request: Request):
         raw = request.cookies.get(SESSION_COOKIE)
@@ -211,15 +226,19 @@ def mount_identity(app: FastAPI, settings: Settings, db: Database, mailer: Maile
             body = "Confirm this address to add documents. ยืนยันอีเมลนี้เพื่อเพิ่มเอกสาร"
             label = "Verify email"
         result = mailer.send(email, subject, email_shell(title, body, link, label), f"{body}\n{link}")
+        log.info("Issued %s email for user %s token %s", purpose, user_id, _redacted(raw))
         return link, result
 
-    def mail_payload(link: str, result: dict, unconfigured: str) -> dict:
+    def mail_payload(link: str, result: dict, dev_message: str, public_message: str) -> dict:
         payload = {"ok": True, "delivered": bool(result.get("delivered"))}
         if result.get("message"):
             payload["message"] = result["message"]
         if result.get("provider") == "log" and not result.get("delivered"):
-            payload["dev_link"] = link
-            payload.setdefault("message", unconfigured)
+            if settings.dev_mode:
+                payload["dev_link"] = link
+                payload.setdefault("message", dev_message)
+            else:
+                payload.setdefault("message", public_message)
         return payload
 
     app.state.session_user = session_user
@@ -268,10 +287,12 @@ def mount_identity(app: FastAPI, settings: Settings, db: Database, mailer: Maile
             must_change_password=0,
         )
         link, result = send_link(email, "verify", user_id)
+        sync_soon()
         return mail_payload(
             link,
             result,
             "Email is not configured. Use the verification link shown here, or ask an admin to verify you.",
+            "Email is not configured. Ask an admin to verify this account.",
         )
 
     @app.post("/api/auth/login")
@@ -282,20 +303,27 @@ def mount_identity(app: FastAPI, settings: Settings, db: Database, mailer: Maile
         user = db.get_user_by_email(email) if email else None
         if user is None or not verify_password(body.password or "", user["password_hash"]):
             db.add_audit(user["id"] if user else None, email, "login_failed", ip, request.headers.get("user-agent"))
+            sync_later()
             raise HTTPException(401, "Email or password is wrong")
         db.add_audit(user["id"], user["email"], "login", ip, request.headers.get("user-agent"))
         response = JSONResponse({"user": public_user(user)})
         set_session(response, request, user["id"])
+        sync_later()
         return response
 
     @app.post("/api/auth/logout")
     def logout(request: Request):
         user = session_user(request)
         raw = request.cookies.get(SESSION_COOKIE)
+        changed = False
         if raw:
             db.delete_session(token_hash(raw))
+            changed = True
         if user:
             db.add_audit(user["id"], user["email"], "logout", client_ip(request), request.headers.get("user-agent"))
+            changed = True
+        if changed:
+            sync_later()
         response = JSONResponse({"ok": True})
         response.delete_cookie(SESSION_COOKIE, path="/")
         return response
@@ -310,6 +338,7 @@ def mount_identity(app: FastAPI, settings: Settings, db: Database, mailer: Maile
             raise HTTPException(400, "That verification link is invalid or expired")
         role = "admin" if user["email"] in settings.admin_email_set() else user["role"]
         db.update_user(user["id"], email_verified=1, role=role)
+        sync_soon()
         return {"ok": True, "role": role}
 
     @app.post("/api/auth/forgot")
@@ -320,7 +349,13 @@ def mount_identity(app: FastAPI, settings: Settings, db: Database, mailer: Maile
         if not user:
             return {"ok": True, "delivered": mailer.configured}
         link, result = send_link(user["email"], "reset", user["id"])
-        return mail_payload(link, result, "Email is not configured. Use the reset link shown here.")
+        sync_soon()
+        return mail_payload(
+            link,
+            result,
+            "Email is not configured. Use the reset link shown here.",
+            "Email is not configured. Ask an admin to reset this password.",
+        )
 
     @app.post("/api/auth/reset")
     def reset(body: ResetIn):
@@ -330,6 +365,7 @@ def mount_identity(app: FastAPI, settings: Settings, db: Database, mailer: Maile
             raise HTTPException(400, "That reset link is invalid or expired")
         db.update_user(row["user_id"], password_hash=hash_password(password), must_change_password=0)
         db.delete_user_sessions(row["user_id"])
+        sync_soon()
         return {"ok": True}
 
     @app.post("/api/auth/password")
@@ -344,6 +380,7 @@ def mount_identity(app: FastAPI, settings: Settings, db: Database, mailer: Maile
                 raise HTTPException(401, "Current password is wrong")
         password = _password_ok(body.new_password)
         db.update_user(user["id"], password_hash=hash_password(password), must_change_password=0)
+        sync_soon()
         return {"ok": True}
 
     @app.post("/api/auth/profile")
@@ -353,6 +390,7 @@ def mount_identity(app: FastAPI, settings: Settings, db: Database, mailer: Maile
         if not name or len(name) > 80:
             raise HTTPException(400, "Enter a display name")
         db.update_user(user["id"], display_name=name)
+        sync_soon()
         return {"user": public_user(db.get_user(user["id"]))}
 
     @app.post("/api/auth/email")
@@ -366,10 +404,12 @@ def mount_identity(app: FastAPI, settings: Settings, db: Database, mailer: Maile
         if db.get_user_by_email(email):
             raise HTTPException(409, "That email is already registered")
         link, result = send_link(email, "email", user["id"], new_email=email)
+        sync_soon()
         return mail_payload(
             link,
             result,
             "Email is not configured. Open the verification link to confirm the new address.",
+            "Email is not configured. Ask an admin to confirm the new address.",
         )
 
     @app.post("/api/auth/verify-email")
@@ -383,6 +423,7 @@ def mount_identity(app: FastAPI, settings: Settings, db: Database, mailer: Maile
         if role:
             fields["role"] = role
         db.update_user(row["user_id"], **fields)
+        sync_soon()
         return {"ok": True}
 
     @app.get("/api/groups")
@@ -411,6 +452,7 @@ def mount_identity(app: FastAPI, settings: Settings, db: Database, mailer: Maile
         group_id = uuid.uuid4().hex
         slug = _slug(name_en) + "-" + group_id[:6]
         db.create_group(group_id, slug, name_en, name_th)
+        sync_soon()
         return {"id": group_id}
 
     @app.patch("/api/groups/{group_id}")
@@ -418,6 +460,7 @@ def mount_identity(app: FastAPI, settings: Settings, db: Database, mailer: Maile
         require_admin(request)
         if not db.rename_group(group_id, body.name_en.strip(), (body.name_th or body.name_en).strip()):
             raise HTTPException(404, "Group not found")
+        sync_soon()
         return {"ok": True}
 
     @app.delete("/api/groups/{group_id}")
@@ -427,6 +470,7 @@ def mount_identity(app: FastAPI, settings: Settings, db: Database, mailer: Maile
             raise HTTPException(400, "The Other group stays")
         if not db.delete_group(group_id):
             raise HTTPException(404, "Group not found")
+        sync_soon()
         return {"ok": True}
 
     @app.post("/api/files/{file_id}/group")
@@ -439,6 +483,7 @@ def mount_identity(app: FastAPI, settings: Settings, db: Database, mailer: Maile
         if user["role"] != "admin" and row["owner_id"] != user["id"]:
             raise HTTPException(403, "You can only move your own files")
         db.update_file(file_id, group_id=body.group_id)
+        sync_soon()
         return {"ok": True}
 
     @app.post("/api/files/{file_id}/view")
@@ -448,6 +493,7 @@ def mount_identity(app: FastAPI, settings: Settings, db: Database, mailer: Maile
             raise HTTPException(404, "File not found")
         user = session_user(request)
         db.add_view(file_id, user["id"] if user else None)
+        sync_later()
         return {"ok": True}
 
     @app.get("/api/admin/users")
@@ -481,6 +527,7 @@ def mount_identity(app: FastAPI, settings: Settings, db: Database, mailer: Maile
             fields["role"] = body.role
         if fields:
             db.update_user(user_id, **fields)
+            sync_soon()
         return {"user": public_user(db.get_user(user_id))}
 
     @app.post("/api/admin/users/{user_id}/verify")
@@ -491,6 +538,7 @@ def mount_identity(app: FastAPI, settings: Settings, db: Database, mailer: Maile
             raise HTTPException(404, "User not found")
         role = "admin" if user["email"] in settings.admin_email_set() else user["role"]
         db.update_user(user_id, email_verified=1, role=role)
+        sync_soon()
         return {"user": public_user(db.get_user(user_id))}
 
     @app.post("/api/admin/users/{user_id}/reset-password")
@@ -503,7 +551,13 @@ def mount_identity(app: FastAPI, settings: Settings, db: Database, mailer: Maile
         db.update_user(user_id, password_hash=hash_password(temp), must_change_password=1)
         db.delete_user_sessions(user_id)
         link, result = send_link(user["email"], "reset", user_id)
-        payload = mail_payload(link, result, "Email is not configured. Share the reset link with this person.")
+        sync_soon()
+        payload = mail_payload(
+            link,
+            result,
+            "Email is not configured. Share the reset link with this person.",
+            "Email is not configured. Share the temporary password with this person.",
+        )
         payload["temporary_password"] = temp
         return payload
 
@@ -515,6 +569,7 @@ def mount_identity(app: FastAPI, settings: Settings, db: Database, mailer: Maile
         if db.get_user(user_id) is None:
             raise HTTPException(404, "User not found")
         db.delete_user(user_id)
+        sync_soon()
         return {"ok": True}
 
     @app.get("/api/admin/audit")

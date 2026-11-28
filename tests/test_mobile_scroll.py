@@ -111,6 +111,7 @@ def app_url(tmp_path_factory):
         hf_token="",
         dataset_repo="",
         admin_emails="shot@folio.test",
+        dev_mode=True,
     )
     _seed(settings)
     app = create_app(settings)

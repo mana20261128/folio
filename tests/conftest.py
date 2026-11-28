@@ -80,6 +80,7 @@ def _settings(tmp_path: Path, **overrides) -> Settings:
         dataset_repo="",
         max_upload_bytes=50 * 1024 * 1024,
         max_pages=20,
+        dev_mode=True,
     )
     values.update(overrides)
     return Settings(**values)

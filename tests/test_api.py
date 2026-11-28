@@ -12,6 +12,9 @@ def test_health_reports_thai_and_english_ocr(client):
     assert "tha" in body["ocr_languages"]
     assert body["persistence"] == "disabled"
     assert body["limits"]["max_upload_bytes"] == 50 * 1024 * 1024
+    alias = client.get("/health")
+    assert alias.status_code == 200
+    assert alias.json() == body
 
 
 def test_home_page_is_served(client):

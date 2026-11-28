@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import atexit
 import logging
 import re
 import shutil
+import signal
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -28,6 +30,43 @@ from app.sync import DatasetSync
 from app.textutil import safe_filename
 
 log = logging.getLogger("folio")
+_SHUTDOWN_SYNCERS: list[DatasetSync] = []
+_ATEXIT_ARMED = False
+
+
+def _flush_all() -> None:
+    for syncer in list(_SHUTDOWN_SYNCERS):
+        try:
+            syncer.flush()
+        except Exception:
+            log.warning("Dataset flush on shutdown failed", exc_info=True)
+
+
+def _install_shutdown_flush(syncer: DatasetSync) -> None:
+    """Flush a waiting dataset push when the process is asked to stop."""
+    global _ATEXIT_ARMED
+    if syncer not in _SHUTDOWN_SYNCERS:
+        _SHUTDOWN_SYNCERS.append(syncer)
+    if not _ATEXIT_ARMED:
+        atexit.register(_flush_all)
+        _ATEXIT_ARMED = True
+    try:
+        previous = signal.getsignal(signal.SIGTERM)
+    except ValueError:
+        return
+    if getattr(previous, "_folio_flush", False):
+        return
+
+    def handler(signum, frame, previous=previous):
+        _flush_all()
+        if callable(previous) and previous not in (signal.SIG_DFL, signal.SIG_IGN):
+            previous(signum, frame)
+
+    handler._folio_flush = True  # type: ignore[attr-defined]
+    try:
+        signal.signal(signal.SIGTERM, handler)
+    except ValueError:
+        return
 STATIC = Path(__file__).resolve().parent.parent / "static"
 
 logging.basicConfig(
@@ -100,7 +139,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         jobs.backfill_covers()
         jobs.start()
         log.info("Folio ready, data in %s", settings.data_dir)
+        _install_shutdown_flush(syncer)
         yield
+        syncer.flush()
         jobs.stop()
         if not jobs.alive:
             db.close()
@@ -135,6 +176,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return response
 
     @app.get("/api/health")
+    @app.get("/health")
     def health():
         langs = tesseract_languages()
         return {
